@@ -520,6 +520,16 @@ into a general Internet fetcher.
 - **Two-language validation surface.** Python validates early and Rust
   re-validates authoritatively; rules must be kept in sync.
 
+### Heartbeat / metadata contract
+
+Heartbeat `metadata` carries counters and operational identity only. Alongside
+`last_task_id` and `last_error_code`, it includes `last_task_attempt`
+(integer: the number of `worker_ids` registered for the last touched task).
+Decided: yes, expose `last_task_attempt` as operational metadata (no PII).
+Metadata carries counters/identity only, so `last_task_attempt` is operational,
+not PII. The worker updates `last_task_attempt` after each completed or failed
+task.
+
 ## Risks and mitigations
 
 Status key:

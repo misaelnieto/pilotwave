@@ -44,6 +44,9 @@ pub struct BeatCounters {
     pub last_task_id: Option<String>,
     /// Last `pilotwave_worker.*` (code only, never attacker-text detail).
     pub last_error_code: Option<String>,
+    /// Number of worker attempts registered for the last touched task
+    /// (`None` when no task has been touched yet). Operational metadata.
+    pub last_task_attempt: Option<u32>,
     /// Own PID (cross-check with the `status` local probe).
     pub pid: u32,
     /// Best-effort (`None` => `null`, el lector pinta `n/a`).
@@ -61,6 +64,7 @@ pub fn render_metadata(c: &BeatCounters) -> String {
         "tasks_processed": c.tasks_processed,
         "last_task_id": c.last_task_id,
         "last_error_code": c.last_error_code,
+        "last_task_attempt": c.last_task_attempt,
         "pid": c.pid,
         "uptime_secs": c.uptime_secs,
         "rss_kb": c.rss_kb,
@@ -78,6 +82,7 @@ mod tests {
             tasks_processed: 42,
             last_task_id: Some("11111111-2222-3333-4444-555555555555".to_owned()),
             last_error_code: Some("pilotwave_worker.smtp_transient".to_owned()),
+            last_task_attempt: Some(2),
             pid: 1234,
             uptime_secs: Some(3723),
             rss_kb: Some(4192),
@@ -92,6 +97,7 @@ mod tests {
         assert_eq!(v["tasks_processed"], 42);
         assert_eq!(v["last_task_id"], "11111111-2222-3333-4444-555555555555");
         assert_eq!(v["last_error_code"], "pilotwave_worker.smtp_transient");
+        assert_eq!(v["last_task_attempt"], 2);
         assert_eq!(v["pid"], 1234);
         assert_eq!(v["uptime_secs"], 3723);
         assert_eq!(v["rss_kb"], 4192);
@@ -101,6 +107,7 @@ mod tests {
             tasks_processed: 0,
             last_task_id: None,
             last_error_code: None,
+            last_task_attempt: None,
             pid: 1,
             uptime_secs: None,
             rss_kb: None,
@@ -108,6 +115,7 @@ mod tests {
         .unwrap();
         assert!(v["last_task_id"].is_null());
         assert!(v["last_error_code"].is_null());
+        assert!(v["last_task_attempt"].is_null());
         assert!(v["uptime_secs"].is_null());
         assert!(v["rss_kb"].is_null());
     }

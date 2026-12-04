@@ -513,6 +513,7 @@ impl<H: TaskHandler + Send + Sync + 'static> Worker<H> {
         processed: u64,
         last_task_id: &Option<String>,
         last_error_code: &Option<String>,
+        last_task_attempt: &Option<u32>,
     ) {
         let pid = std::process::id();
         let meta = heartbeat::render_metadata(&heartbeat::BeatCounters {
@@ -520,6 +521,7 @@ impl<H: TaskHandler + Send + Sync + 'static> Worker<H> {
             tasks_processed: processed,
             last_task_id: last_task_id.clone(),
             last_error_code: last_error_code.clone(),
+            last_task_attempt: *last_task_attempt,
             pid,
             uptime_secs: crate::proc::uptime_secs(pid),
             rss_kb: crate::proc::read_vmrss_kb(pid),
@@ -595,6 +597,7 @@ impl<H: TaskHandler + Send + Sync + 'static> Worker<H> {
         let mut processed: u64 = 0;
         let mut last_task_id: Option<String> = None;
         let mut last_error_code: Option<String> = None;
+        let mut last_task_attempt: Option<u32> = None;
         // `due_seen` feeds `queue_depth_seen`: the beat before the first
         // drain uses 0 (the queue has not been seen yet).
         let mut due_seen: i64 = 0;
@@ -611,14 +614,14 @@ impl<H: TaskHandler + Send + Sync + 'static> Worker<H> {
                     started.elapsed().as_secs()
                 ));
                 worker
-                    .beat(due_seen, processed, &last_task_id, &last_error_code)
+                    .beat(due_seen, processed, &last_task_id, &last_error_code, &last_task_attempt)
                     .await;
                 return Ok(LoopEnd::Recycle);
             }
             // Pre-drain beat (before each send; with a 30 s send this is
             // the one keeping the row fresh).
             worker
-                .beat(due_seen, processed, &last_task_id, &last_error_code)
+                .beat(due_seen, processed, &last_task_id, &last_error_code, &last_task_attempt)
                 .await;
             cli::print_fg_status("Fetching next task…");
             match worker.claim_one().await {
@@ -682,6 +685,7 @@ impl<H: TaskHandler + Send + Sync + 'static> Worker<H> {
                                 );
                                 last_task_id = Some(task.id.clone());
                                 last_error_code = error_code;
+                                last_task_attempt = Some(task.attempts as u32);
                                 due_seen = due;
                             }
                             Err(err) => {
@@ -706,7 +710,7 @@ impl<H: TaskHandler + Send + Sync + 'static> Worker<H> {
                     // Post-drain beat (after each send, with counters
                     // already updated).
                     worker
-                        .beat(due_seen, processed, &last_task_id, &last_error_code)
+                        .beat(due_seen, processed, &last_task_id, &last_error_code, &last_task_attempt)
                         .await;
                     empty = if did_work { 0 } else { empty.saturating_add(1) };
                     let delay = idle_delay(empty, worker.config.poll_min, worker.config.poll_max);
