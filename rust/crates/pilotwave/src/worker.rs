@@ -386,12 +386,10 @@ impl<H: TaskHandler + Send + Sync + 'static> Worker<H> {
     /// Return `Ok(Some(code))` when the task finalized `FAILED`,
     /// `Ok(None)` on success or transient requeue; `Err` is DB-only.
     /// The code feeds the heartbeat's `last_error_code`.
-    /// Process an already-claimed task. Dispatch on `task_path`:
-    /// `pilotwave.tasks.mail_notification` -> SMTP (`handle_mail`);
-    /// `pilotwave.tasks.render_thumbnail` -> Obscura PNG (`handle_thumbnail`,
-    /// no SMTP). Return `Ok(Some(code))` when the task finalized `FAILED`,
-    /// `Ok(None)` on success or transient requeue; `Err` is DB-only.
-    /// The code feeds the heartbeat's `last_error_code`.
+    /// Process an already-claimed task. Dispatch on `task_path` via the
+    /// configured handler. Return `Ok(Some(code))` when the task finalized
+    /// `FAILED`, `Ok(None)` on success or transient requeue; `Err` is
+    /// DB-only. The code feeds the heartbeat's `last_error_code`.
     pub async fn handle_claimed(&self, task: &ClaimedTask) -> Result<Option<String>> {
         logging::info(&format!(
             "claimed id={} task_path={} args_bytes={} attempts={}",
@@ -411,6 +409,7 @@ impl<H: TaskHandler + Send + Sync + 'static> Worker<H> {
         }
         let ctx = TaskContext {
             scope: &QueueScope::from(&self.config),
+            attempt: task.attempts as u32,
         };
         match self.handler.handle(task, &ctx).await {
             Ok(TaskOutcome::Success) => {
@@ -599,10 +598,6 @@ impl<H: TaskHandler + Send + Sync + 'static> Worker<H> {
         // `due_seen` feeds `queue_depth_seen`: the beat before the first
         // drain uses 0 (the queue has not been seen yet).
         let mut due_seen: i64 = 0;
-        #[allow(unused_assignments, unused_variables)]
-        let mut current_task: Option<String> = None;
-        #[allow(unused_assignments, unused_variables)]
-        let mut task_start: Option<std::time::Instant> = None;
         let started = std::time::Instant::now();
         loop {
             // Recycle before claiming the next task (never mid-send). The
@@ -631,26 +626,41 @@ impl<H: TaskHandler + Send + Sync + 'static> Worker<H> {
                     db_failures = 0;
                     let did_work = maybe.is_some();
                     if let Some((due, task)) = maybe {
-                        // Track the in-flight task for status reporting.
-                        current_task = Some(task.id.clone());
-                        task_start = Some(std::time::Instant::now());
-                        let _ = (&current_task, &task_start);
-                        cli::print_fg_status(&format!("Working on {} [0s]", task.id));
+                        let task_start = std::time::Instant::now();
+                        let timeout_secs = worker.config.task_timeout.as_secs();
+                        cli::print_fg_status(&format!(
+                            "Working on {} [0s / {}s]",
+                            task.id, timeout_secs
+                        ));
 
                         // Ticker: refresh the working line with elapsed time.
                         let ticker_id = task.id.clone();
                         let ticker_handle = tokio::spawn(async move {
                             let mut elapsed: u64 = 0;
+                            let mut warned = false;
                             loop {
                                 tokio::time::sleep(Duration::from_secs(1)).await;
                                 elapsed = elapsed.saturating_add(1);
-                                eprint!("\r\x1b[2KWorking on {} [{}s]", ticker_id, elapsed);
+                                eprint!("\r\x1b[2KWorking on {} [{}s / {}s]", ticker_id, elapsed, timeout_secs);
                                 use std::io::Write;
                                 let _ = std::io::stderr().flush();
+                                if !warned && timeout_secs > 0 && elapsed >= timeout_secs {
+                                    warned = true;
+                                    eprintln!(
+                                        "\nwarning: task {} has been running for {}s (timeout {}s)",
+                                        ticker_id, elapsed, timeout_secs
+                                    );
+                                }
                             }
                         });
 
                         let handle_result = worker.handle_claimed(&task).await;
+                        let elapsed = task_start.elapsed();
+                        logging::info(&format!(
+                            "task {} finished in {}s",
+                            task.id,
+                            elapsed.as_secs()
+                        ));
 
                         ticker_handle.abort();
                         let _ = ticker_handle.await;
@@ -681,9 +691,6 @@ impl<H: TaskHandler + Send + Sync + 'static> Worker<H> {
                                     "db error (consecutive failure {db_failures}): {err}; retrying in {}s",
                                     delay.as_secs()
                                 ));
-                                current_task = None;
-                                task_start = None;
-                                let _ = (&current_task, &task_start);
                                 cli::print_fg_status("Idle — waiting for tasks");
                                 tokio::select! {
                                     _ = tokio::time::sleep(delay) => {}
@@ -695,9 +702,6 @@ impl<H: TaskHandler + Send + Sync + 'static> Worker<H> {
                                 continue;
                             }
                         }
-                        current_task = None;
-                        task_start = None;
-                        let _ = (&current_task, &task_start);
                     }
                     // Post-drain beat (after each send, with counters
                     // already updated).

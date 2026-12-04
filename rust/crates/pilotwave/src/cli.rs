@@ -603,10 +603,10 @@ pub fn render_heartbeat_status(age_secs: i64, last_seen: &str, metadata: &str) -
 pub fn render_daemon_status_rich(state: &DaemonInfo) -> String {
     match state {
         DaemonInfo::NotConfigured => {
-            format!("[yellow]🟡[/] [bold]daemon[/]: not configured (PILOTWAVE_PID_FILE missing)")
+            "[yellow]🟡[/] [bold]daemon[/]: not configured (PILOTWAVE_PID_FILE missing)".to_string()
         }
         DaemonInfo::NotRunning => {
-            format!("[red]🔴[/] [bold]daemon[/]: not running (pidfile stale/unlocked)")
+            "[red]🔴[/] [bold]daemon[/]: not running (pidfile stale/unlocked)".to_string()
         }
         DaemonInfo::Running {
             pid,

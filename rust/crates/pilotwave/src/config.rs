@@ -222,7 +222,7 @@ impl Config {
         let task_paths = env
             .optional(
                 "PILOTWAVE_TASK_PATHS",
-                crate::contract::TASK_MAIL_NOTIFICATION,
+                crate::contract::TASK_EMAIL,
             )
             .split(',')
             .map(str::trim)
@@ -631,7 +631,7 @@ mod tests {
     fn base_vars() -> Vec<(&'static str, &'static str)> {
         vec![
             ("PILOTWAVE_DATABASE_URL", "postgres://u:p@127.0.0.1/db"),
-            ("PILOTWAVE_TASK_PATHS", "pilotwave.tasks.mail_notification"),
+            ("PILOTWAVE_TASK_PATHS", "pilotwave.tasks.email"),
             ("EMAIL_HOST", "smtp.example.com"),
             ("EMAIL_HOST_USER", "user"),
             ("EMAIL_HOST_PASSWORD", "secret"),

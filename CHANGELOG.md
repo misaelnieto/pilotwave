@@ -2,6 +2,37 @@
 
 <!-- version list -->
 
+## v0.5.0
+
+### Features
+
+- **B2 thumbnails (MJML/Obscura).** New task `pilotwave.tasks.render_thumbnail`
+  on a separate queue `pilotwave.thumbnails`, drained by a `pilotwave-worker`
+  instance scoped with `PILOTWAVE_QUEUE_NAME=pilotwave.thumbnails` +
+  `PILOTWAVE_TASK_PATHS=pilotwave.tasks.render_thumbnail`. No SMTP.
+  `pilotwave.email` and `pilotwave.tasks.mail_notification` are **not**
+  modified (P-5 extended, not reopened; no Python fallback).
+- Rust: new execution route `thumbnail::render` — MJML -> HTML via pure-Rust
+  `mrml`, pre-compiled HTML, then **Obscura** child process
+  (`PILOTWAVE_OBSCURA_BIN`, default `obscura`; `fetch file://... --screenshot`)
+  -> verified PNG -> atomic write. Obscura is an external binary, not linked
+  or compiled by `pilotwave-worker`. `PILOTWAVE_OBSCURA_SETTLE_SECS`,
+  `PILOTWAVE_THUMBNAIL_ROOTS` (fail-closed output roots).
+- Python producer `pilotwave.tasks.render_thumbnail(...)` (+ test); exposed
+  as `pilotwave.render_thumbnail`.
+- Claim/reaper scope (`queue_name`, `task_path`, `backend_name`) applies to
+  `pilotwave.thumbnails`; reaper + claim verified not to cross queues;
+  heartbeat key `pilotwave_worker` intact; `queue_depth_seen` in-scope.
+- **Own failure codes** `pilotwave_worker.thumbnail_*` (never `smtp_*`):
+  `thumbnail_schema_error`, `thumbnail_mjml_invalid`,
+  `thumbnail_output_policy_violation`, `thumbnail_obscura_missing`,
+  `thumbnail_render_failed`, `thumbnail_transient`, `thumbnail_exhausted`.
+- Contract: `contracts/CONTRACT.md` new queue/task, thumbnail payload,
+  failure codes, reaper scope, P-5; `contracts/payloads/thumbnail-v1.json`.
+- Docs: `.env.example`, `docs/`, new ADR `docs/02-DECISIONS/005-multi-job-architecture.md`.
+- Version bump `0.4.0` -> `0.5.0`. Release prepared in `dist/`; **not**
+  published to PyPI.
+
 ## v0.4.0 (2026-11-27)
 
 ### Bug Fixes

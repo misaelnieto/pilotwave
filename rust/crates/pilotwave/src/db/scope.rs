@@ -34,20 +34,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn thumbnails_scope_is_separate_from_email() {
+    fn image_scope_is_separate_from_email() {
         let scope = QueueScope::new(
-            crate::contract::QUEUE_THUMBNAILS.to_owned(),
+            crate::contract::QUEUE_IMAGE.to_owned(),
             crate::contract::BACKEND_DEFAULT.to_owned(),
-            vec![crate::contract::TASK_RENDER_THUMBNAIL.to_owned()],
+            vec![crate::contract::TASK_IMAGE_THUMBNAIL.to_owned()],
         );
-        assert_eq!(scope.queue_name, "pilotwave.thumbnails");
+        assert_eq!(scope.queue_name, "pilotwave.image");
         assert_eq!(scope.backend_name, "pilotwave");
-        assert_eq!(scope.task_paths, ["pilotwave.tasks.render_thumbnail"]);
+        assert_eq!(scope.task_paths, ["pilotwave.tasks.image_thumbnail"]);
         // Distinct from the email scope: reaper/claim can never cross queues.
         let email = QueueScope::new(
             crate::contract::QUEUE_EMAIL.to_owned(),
             crate::contract::BACKEND_DEFAULT.to_owned(),
-            vec![crate::contract::TASK_MAIL_NOTIFICATION.to_owned()],
+            vec![crate::contract::TASK_EMAIL.to_owned()],
         );
         assert_ne!(scope, email);
     }
@@ -57,10 +57,10 @@ mod tests {
         let scope = QueueScope::new(
             "pilotwave.email".to_owned(),
             "default".to_owned(),
-            vec!["pilotwave.tasks.mail_notification".to_owned()],
+            vec!["pilotwave.tasks.email".to_owned()],
         );
         assert_eq!(scope.queue_name, "pilotwave.email");
         assert_eq!(scope.backend_name, "default");
-        assert_eq!(scope.task_paths, ["pilotwave.tasks.mail_notification"]);
+        assert_eq!(scope.task_paths, ["pilotwave.tasks.email"]);
     }
 }

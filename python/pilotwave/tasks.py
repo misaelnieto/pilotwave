@@ -83,6 +83,8 @@ def email(
     recipient_list: list[str],
     fail_silently: bool = False,
     html_message: str | None = None,
+    attachment_paths: list[str] | None = None,
+    attachment_sizes: list[int] | None = None,
 ) -> None:
     """Send an email; drained only by ``pilotwave-email``."""
     raise RuntimeError('drained only by pilotwave-email')

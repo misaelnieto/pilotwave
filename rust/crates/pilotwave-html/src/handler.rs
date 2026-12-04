@@ -202,7 +202,7 @@ mod tests {
         });
         let task = make_task("other", "{}");
         let scope = pilotwave::QueueScope::new(String::new(), String::new(), Vec::new());
-        let ctx = TaskContext { scope: &scope };
+        let ctx = TaskContext { scope: &scope, attempt: 0 };
         let res = rt().block_on(h.handle(&task, &ctx));
         assert!(
             matches!(res, Err(TaskError::Permanent { code, .. }) if code == FAILURE_UNKNOWN_TASK)
@@ -224,7 +224,7 @@ mod tests {
             r#"{"args":[],"kwargs":{"output_path":"/tmp/x.png"}}"#,
         );
         let scope = pilotwave::QueueScope::new(String::new(), String::new(), Vec::new());
-        let ctx = TaskContext { scope: &scope };
+        let ctx = TaskContext { scope: &scope, attempt: 0 };
         let res = rt().block_on(h.handle(&task, &ctx));
         assert!(matches!(res, Err(TaskError::Permanent { code, .. }) if code == FAILURE_SCHEMA));
     }
@@ -251,7 +251,7 @@ mod tests {
         );
         let task = make_task(TASK_HTML, &args);
         let scope = pilotwave::QueueScope::new(String::new(), String::new(), Vec::new());
-        let ctx = TaskContext { scope: &scope };
+        let ctx = TaskContext { scope: &scope, attempt: 0 };
         let res = rt().block_on(h.handle(&task, &ctx));
         assert!(matches!(res, Ok(pilotwave::task::TaskOutcome::Success)));
         assert!(std::fs::read(&output).unwrap().starts_with(b"\x89PNG"));

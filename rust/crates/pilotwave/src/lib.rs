@@ -1,3 +1,5 @@
+include!(concat!(env!("OUT_DIR"), "/generated.rs"));
+
 pub type CoreError = String;
 
 pub mod cli;
@@ -78,6 +80,7 @@ pub mod task {
 
     pub struct TaskContext<'a> {
         pub scope: &'a QueueScope,
+        pub attempt: u32,
     }
 }
 pub use clap;

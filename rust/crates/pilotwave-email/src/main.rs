@@ -124,7 +124,7 @@ async fn run() -> worker::Result<ExitCode> {
         let scope = db::QueueScope::new(
             pilotwave::contract::QUEUE_EMAIL.to_owned(),
             pilotwave::contract::BACKEND_DEFAULT.to_owned(),
-            vec![pilotwave::contract::TASK_MAIL_NOTIFICATION.to_owned()],
+            vec![pilotwave::contract::TASK_EMAIL.to_owned()],
         );
         let store = db::PostgresTaskStore::new(
             pool,
@@ -191,10 +191,10 @@ async fn run() -> worker::Result<ExitCode> {
             let n = logging::warning_count();
             if n > 0 { logging::print_warning_summary(n); }
         }
-        if let Some(pid_path) = config.pid_file.as_ref() {
-            if let daemon::LockState::Running(pid) = daemon::check(pid_path) {
-                eprintln!("stopping daemon pid={pid} (SIGTERM, up to 35s)...");
-            }
+        if let Some(pid_path) = config.pid_file.as_ref()
+            && let daemon::LockState::Running(pid) = daemon::check(pid_path)
+        {
+            eprintln!("stopping daemon pid={pid} (SIGTERM, up to 35s)...");
         }
         return match daemon::run_stop(&config) {
             Ok(daemon::StopOutcome::AlreadyStopped) => {

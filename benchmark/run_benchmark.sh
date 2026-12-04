@@ -67,8 +67,8 @@ echo '== [2/6] schema (benchmark-only DDL) =='
 docker compose -f compose.yaml exec -T db psql -U pilotwave -d pilotwave -v ON_ERROR_STOP=1 < "$ROOT/benchmark/schema.sql"
 
 echo '== [3/6] build release binary =='
-cargo build --release --manifest-path rust-worker/Cargo.toml
-RUST_BIN="$ROOT/rust-worker/target/release/pilotwave-worker"
+cargo build --release --manifest-path rust/Cargo.toml -p pilotwave-email
+RUST_BIN="$ROOT/rust/target/release/pilotwave-email"
 
 TIME_BIN=""
 if command -v /usr/bin/time >/dev/null 2>&1; then TIME_BIN="/usr/bin/time"; fi

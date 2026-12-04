@@ -42,6 +42,7 @@
       "output_path",
       "format"
     ],
-    "type": "object"
+    "type": "object",
+    "title": "ImageConvertKwargs"
   }
 }

@@ -49,6 +49,7 @@
       "input_path",
       "output_path"
     ],
-    "type": "object"
+    "type": "object",
+    "title": "ImageOptimizeKwargs"
   }
 }

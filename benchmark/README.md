@@ -21,7 +21,7 @@ unauthenticated senders for the Python baseline.
 - **Phase A (python):** `benchmark/reference_worker.py` run as
   `.venv/bin/python` — stdlib + psycopg only, no Django, no `uv run`.
 - **Phase B (rust):** release build
-  (`rust-worker/target/release/pilotwave-worker run --fg`), never
+  (`rust/target/release/pilotwave-email run --fg`), never
   `cargo run` (debug).
 
 Each phase records an RSS/Pss timeseries (1 Hz) covering **idle**

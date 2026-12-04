@@ -57,6 +57,7 @@
       "width",
       "height"
     ],
-    "type": "object"
+    "type": "object",
+    "title": "ImageCropKwargs"
   }
 }

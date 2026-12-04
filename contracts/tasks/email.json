@@ -42,6 +42,36 @@
         ],
         "default": null,
         "title": "Html Message"
+      },
+      "attachment_paths": {
+        "anyOf": [
+          {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Attachment Paths"
+      },
+      "attachment_sizes": {
+        "anyOf": [
+          {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Attachment Sizes"
       }
     },
     "required": [
@@ -50,6 +80,7 @@
       "from_email",
       "recipient_list"
     ],
-    "type": "object"
+    "type": "object",
+    "title": "EmailKwargs"
   }
 }

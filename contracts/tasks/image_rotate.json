@@ -47,6 +47,7 @@
       "output_path",
       "degrees"
     ],
-    "type": "object"
+    "type": "object",
+    "title": "ImageRotateKwargs"
   }
 }

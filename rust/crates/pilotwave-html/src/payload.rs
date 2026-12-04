@@ -1,6 +1,7 @@
 //! Typed payload for `pilotwave.tasks.html` (ADR-005 §3.4).
 
 use pilotwave::contract;
+use serde_json::Value;
 
 /// One page-rendering task payload.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -36,33 +37,51 @@ pub struct PayloadError {
 impl HtmlTask {
     /// Parse a raw `args_kwargs` JSON string.
     pub fn parse(args_kwargs: &str) -> Result<Self, PayloadError> {
+        const MAX_HTML_SOURCE_BYTES: usize = 1024 * 1024;
         let schema = |detail: String| PayloadError {
             code: "pilotwave_html.schema_error",
             detail,
         };
 
-        let content = match contract::parse_render_args_kwargs(args_kwargs) {
-            Ok(c) => c,
-            Err(err) => {
-                return Err(PayloadError {
-                    code: "pilotwave_html.schema_error",
-                    detail: err.detail,
-                });
-            }
-        };
-        let html = match content.source {
-            contract::RenderSource::Html(h) => h,
-            contract::RenderSource::Mjml(_) => {
-                return Err(schema(
-                    "mjml source is not accepted; render to HTML first".into(),
-                ));
-            }
+        if args_kwargs.len() > contract::MAX_ARGS_JSON_BYTES {
+            return Err(schema("args_kwargs too large".into()));
+        }
+        let root: Value = serde_json::from_str(args_kwargs)
+            .map_err(|error| schema(format!("invalid JSON: {error}")))?;
+        let kwargs = root
+            .get("kwargs")
+            .ok_or_else(|| schema("missing kwargs".into()))?;
+
+        // Reject mjml source explicitly.
+        if kwargs.get("mjml").is_some() {
+            return Err(schema(
+                "mjml source is not accepted; render to HTML first".into(),
+            ));
+        }
+
+        let html = match kwargs.get("html") {
+            None | Some(Value::Null) => return Err(schema("missing html".into())),
+            Some(Value::String(value)) => value.clone(),
+            Some(_) => return Err(schema("html must be a string".into())),
         };
         if html.is_empty() {
             return Err(schema("empty html source".into()));
         }
-        if html.len() > contract::MAX_THUMBNAIL_SOURCE_BYTES {
+        if html.len() > MAX_HTML_SOURCE_BYTES {
             return Err(schema("html source too large".into()));
+        }
+
+        let output_path = match kwargs.get("output_path") {
+            Some(Value::String(value)) => value.clone(),
+            None | Some(Value::Null) => return Err(schema("missing output_path".into())),
+            Some(_) => return Err(schema("output_path must be a string".into())),
+        };
+        if output_path.is_empty()
+            || output_path
+                .chars()
+                .any(|c| c == '\r' || c == '\n' || c == '\0')
+        {
+            return Err(schema("invalid output_path".into()));
         }
 
         let width = parse_optional_int(args_kwargs, "width", 1280).map_err(schema)?;
@@ -85,7 +104,7 @@ impl HtmlTask {
 
         Ok(Self {
             html,
-            output_path: content.output_path,
+            output_path,
             width: width as u32,
             height: height as u32,
             wait_ms,

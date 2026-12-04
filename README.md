@@ -69,9 +69,14 @@ Interested?
 > progress.
 
 - **At-least-once delivery.** A crash after send can duplicate a mail.
-  Producers must be idempotent by `reference`. No dedupe table in place yet.
-- **Email-only, Postgres-only.** Only `pilotwave-worker` drains the
-  `pilotwave.email` queue; no Python fallback ships.
+  No worker-side dedupe table exists; producers deduplicate in their
+  own domain if repeats are harmful.
+- **Email + thumbnails, Postgres-only.** Only `pilotwave-worker` drains
+  `pilotwave.email`; no Python fallback ships. **B2 (0.5.0):** a separate
+  `pilotwave-worker` instance can drain `pilotwave.thumbnails` +
+  `pilotwave.tasks.render_thumbnail` rendering HTML -> PNG via Obscura
+  (external binary, no SMTP); `pilotwave.email` is unchanged. See
+  [ADR-005](docs/02-DECISIONS/005-multi-job-architecture.md).
 - **Polling, not push.** Expect seconds of delay; size limits are
   documented in [02-CONFIGURATION.md](docs/07-USER-GUIDE/02-CONFIGURATION.md),
   SSOT [contracts/CONTRACT.md](contracts/CONTRACT.md).

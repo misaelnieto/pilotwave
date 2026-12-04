@@ -9,11 +9,10 @@ use crate::attachments;
 use crate::mailer;
 
 pub const TASK_EMAIL: &str = "pilotwave.tasks.email";
-pub const TASK_MAIL_NOTIFICATION: &str = contract::TASK_MAIL_NOTIFICATION;
 
 /// Failure codes (kept for compatibility with skeleton).
-pub const FAILURE_UNKNOWN_TASK: &str = "pilotwave_email.unknown_task";
-pub const FAILURE_SCHEMA: &str = "pilotwave_email.schema_error";
+pub const FAILURE_UNKNOWN_TASK: &str = "pilotwave_worker.unknown_task";
+pub const FAILURE_SCHEMA: &str = "pilotwave_worker.schema_error";
 
 /// Email handler holding the shared Config.
 pub struct EmailHandler {
@@ -28,7 +27,7 @@ impl EmailHandler {
 
 impl WorkerSpec for EmailHandler {
     const QUEUE: &'static str = contract::QUEUE_EMAIL;
-    const TASK_PATHS: &'static [&'static str] = &[TASK_EMAIL, TASK_MAIL_NOTIFICATION];
+    const TASK_PATHS: &'static [&'static str] = &[TASK_EMAIL];
     const HEARTBEAT_NAMESPACE: &'static str = "pilotwave_worker";
 }
 
@@ -38,21 +37,82 @@ impl TaskHandler for EmailHandler {
         task: &ClaimedTask,
         _ctx: &TaskContext<'_>,
     ) -> Result<TaskOutcome, TaskError> {
-        if task.task_path != TASK_EMAIL && task.task_path != TASK_MAIL_NOTIFICATION {
+        if task.task_path != TASK_EMAIL {
             return Err(TaskError::permanent(
                 FAILURE_UNKNOWN_TASK,
                 format!("unsupported task_path: {}", task.task_path),
             ));
         }
 
-        let content = match contract::parse_args_kwargs(&task.args_kwargs) {
-            Ok(c) => c,
+        let parsed = match pilotwave::Task::parse(task.task_path.as_str(), &task.args_kwargs) {
+            Ok(t) => t,
             Err(err) => {
                 return Err(TaskError::Permanent {
                     code: err.code,
                     detail: err.detail,
                 });
             }
+        };
+
+        let kwargs = match parsed {
+            pilotwave::Task::Email(k) => k,
+            _ => {
+                return Err(TaskError::permanent(
+                    "pilotwave_worker.unknown_task",
+                    format!("unsupported task: {:?}", task.task_path),
+                ));
+            }
+        };
+
+        // Map generated kwargs into existing EmailContent.
+        if kwargs.recipient_list.is_empty() {
+            return Err(TaskError::Permanent {
+                code: "pilotwave_worker.schema_error",
+                detail: "recipient_list must not be empty".to_owned(),
+            });
+        }
+        let to = kwargs.recipient_list[0].clone();
+        if !contract::is_valid_to(&to) {
+            return Err(TaskError::Permanent {
+                code: contract::FAILURE_HEADER,
+                detail: format!("invalid to: {to:?}"),
+            });
+        }
+        if !contract::is_valid_subject(&kwargs.subject) {
+            return Err(TaskError::Permanent {
+                code: contract::FAILURE_HEADER,
+                detail: "invalid subject".to_owned(),
+            });
+        }
+        if kwargs.message.len() > contract::MAX_BODY_BYTES {
+            return Err(TaskError::Permanent {
+                code: "pilotwave_worker.schema_error",
+                detail: "body too large".to_owned(),
+            });
+        }
+        if let Some(html) = &kwargs.html_message
+            && html.len() > contract::MAX_BODY_BYTES
+        {
+            return Err(TaskError::Permanent {
+                code: "pilotwave_worker.schema_error",
+                detail: "body too large".to_owned(),
+            });
+        }
+        let paths = kwargs.attachment_paths.clone().unwrap_or_default();
+        let sizes: Vec<i64> = kwargs.attachment_sizes.clone().unwrap_or_default();
+        if paths.len() != sizes.len() {
+            return Err(TaskError::Permanent {
+                code: "pilotwave_worker.schema_error",
+                detail: "attachment paths/sizes must be paired".to_owned(),
+            });
+        }
+        let content = contract::EmailContent {
+            to,
+            subject: kwargs.subject,
+            text_body: Some(kwargs.message),
+            html_body: kwargs.html_message,
+            attachment_paths: paths,
+            attachment_sizes: sizes.into_iter().map(|x| x as u64).collect(),
         };
 
         let attachments =
@@ -126,6 +186,7 @@ mod tests {
                 "default".to_owned(),
                 vec![],
             ),
+            attempt: 0,
         };
         let err = handler.handle(&task, &ctx).await.unwrap_err();
         match err {
@@ -141,7 +202,7 @@ mod tests {
             id: "00000000-0000-0000-0000-000000000000".to_owned(),
             args_kwargs: "not json".to_owned(),
             attempts: 1,
-            task_path: TASK_MAIL_NOTIFICATION.to_owned(),
+            task_path: TASK_EMAIL.to_owned(),
         };
         let ctx = TaskContext {
             scope: &pilotwave::QueueScope::new(
@@ -149,6 +210,7 @@ mod tests {
                 "default".to_owned(),
                 vec![],
             ),
+            attempt: 0,
         };
         let err = handler.handle(&task, &ctx).await.unwrap_err();
         match err {

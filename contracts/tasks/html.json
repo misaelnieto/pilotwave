@@ -40,6 +40,7 @@
       "html",
       "output_path"
     ],
-    "type": "object"
+    "type": "object",
+    "title": "HtmlKwargs"
   }
 }

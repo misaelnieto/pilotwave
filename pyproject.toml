@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "pilotwave"
-version = "0.4.0"
+version = "0.5.0"
 description = "Django 6.x task producer + Rust worker for low-memory email delivery (Postgres queue, no broker)"
 readme = "README.md"
 authors = [
@@ -49,11 +49,12 @@ dev = [
     "pytest-django>=4.12",
     "ruff>=0.16.0",
     "python-semantic-release>=9.0.0",
+    "pydantic>=2.14.4",
 ]
 
 [tool.maturin]
-# Ship the Rust binary inside the wheel, installed into the venv's bin/ so
-# `uv add pilotwave` also provides the `pilotwave-worker` executable.
+# Ship the Rust binaries inside the wheel, installed into the venv's bin/ so
+# `uv add pilotwave` also provides the `pilotwave-*` executables.
 # NOTE: `bindings = "bin"` alone ships ONLY the binary (as
 # `<name>.data/scripts/...`) and silently ignores `python/`. `python-source`
 # tells maturin to also package the pure-Python `pilotwave` module (and to
@@ -61,7 +62,7 @@ dev = [
 # `import pilotwave` and the `pilotwave-worker` executable.
 bindings = "bin"
 python-source = "python"
-manifest-path = "rust-worker/Cargo.toml"
+manifest-path = "rust/crates/pilotwave-bins/Cargo.toml"
 module-name = "pilotwave"
 
 [tool.pytest.ini_options]
@@ -86,13 +87,13 @@ quote-style = "single"
 # Semantic Release Configuration (python-semantic-release, conventional commits)
 # Receta: igual que backoffice_tramites. Solo se ejecuta desde
 # .github/workflows/build-release.yaml (disparo manual).
-# version_toml sincroniza pyproject + rust-worker/Cargo.toml en cada release
+# version_toml sincroniza pyproject + workspace root en cada release
 # para que el job de build pueda verificar que no hay drift de versión.
 # =============================================================================
 [tool.semantic_release]
 version_toml = [
     "pyproject.toml:project.version",
-    "rust-worker/Cargo.toml:package.version",
+    "rust/Cargo.toml:workspace.package.version",
 ]
 version_variables = []
 branch = "main"

@@ -412,7 +412,7 @@ wheels = [
 
 [[package]]
 name = "pilotwave"
-version = "0.3.0"
+version = "0.5.0"
 source = { editable = "." }
 dependencies = [
     { name = "django" },
@@ -424,6 +424,7 @@ dependencies = [
 dev = [
     { name = "django-types" },
     { name = "maturin" },
+    { name = "pydantic" },
     { name = "pytest" },
     { name = "pytest-django" },
     { name = "python-semantic-release" },
@@ -441,6 +442,7 @@ requires-dist = [
 dev = [
     { name = "django-types", specifier = ">=0.24.0" },
     { name = "maturin", specifier = ">=1.9,<2.0" },
+    { name = "pydantic", specifier = ">=2.14.4" },
     { name = "pytest", specifier = ">=9.0" },
     { name = "pytest-django", specifier = ">=4.12" },
     { name = "python-semantic-release", specifier = ">=9.0.0" },

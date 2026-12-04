@@ -75,6 +75,7 @@
       "output_path",
       "width"
     ],
-    "type": "object"
+    "type": "object",
+    "title": "ImageThumbnailKwargs"
   }
 }

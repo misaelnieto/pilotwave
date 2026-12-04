@@ -12,9 +12,17 @@ description = "Common execution infrastructure and CLI behavior for Pilotwave wo
 clap.workspace = true
 dotenvy.workspace = true
 libc.workspace = true
+serde = { version = "1", features = ["derive"] }
 serde_json.workspace = true
 rich_rust.workspace = true
 sqlx.workspace = true
 time.workspace = true
 tokio.workspace = true
 # Keep this crate free of domain dependencies (lettre/image/mrml/Obscura).
+
+[build-dependencies]
+typify = "0.10.2"
+schemars = "0.8.22"
+syn = "3"
+prettyplease = "0.3.0"
+serde_json = "1"

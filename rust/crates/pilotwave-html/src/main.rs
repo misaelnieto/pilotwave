@@ -226,10 +226,10 @@ async fn run() -> worker::Result<ExitCode> {
             let n = pilotwave::logging::warning_count();
             if n > 0 { pilotwave::logging::print_warning_summary(n); }
         }
-        if let Some(pid_path) = config.pid_file.as_ref() {
-            if let pilotwave::daemon::LockState::Running(pid) = pilotwave::daemon::check(pid_path) {
-                eprintln!("stopping daemon pid={pid} (SIGTERM, up to 35s)...");
-            }
+        if let Some(pid_path) = config.pid_file.as_ref()
+            && let pilotwave::daemon::LockState::Running(pid) = pilotwave::daemon::check(pid_path)
+        {
+            eprintln!("stopping daemon pid={pid} (SIGTERM, up to 35s)...");
         }
         return match pilotwave::daemon::run_stop(&config) {
             Ok(pilotwave::daemon::StopOutcome::AlreadyStopped) => {

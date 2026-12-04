@@ -68,7 +68,6 @@ def main() -> None:
                 {
                     'args': [],
                     'kwargs': {
-                        'reference': row['reference'],
                         'to': row['to'],
                         'subject': row['subject'],
                         'text_body': row['text_body'],

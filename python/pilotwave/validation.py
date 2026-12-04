@@ -137,6 +137,8 @@ _SPECS = {
                 'recipient_list',
                 'fail_silently',
                 'html_message',
+                'attachment_paths',
+                'attachment_sizes',
             }
         ),
     ),
@@ -221,6 +223,30 @@ def _validate_email(kwargs: dict[str, Any]) -> None:
             'PILOTWAVE_EMAIL_MAX_HTML_MESSAGE_BYTES',
             1024 * 1024,
         )
+
+    attachment_paths = kwargs.get('attachment_paths')
+    attachment_sizes = kwargs.get('attachment_sizes')
+    if attachment_paths is None and attachment_sizes is None:
+        return
+    if attachment_paths is None or attachment_sizes is None:
+        raise InvalidTask('attachment paths/sizes must be paired.')
+    if not isinstance(attachment_paths, list) or not isinstance(attachment_sizes, list):
+        raise InvalidTask('attachments must be arrays.')
+    if len(attachment_paths) != len(attachment_sizes):
+        raise InvalidTask('attachment length mismatch.')
+    if len(attachment_paths) > 10:
+        raise InvalidTask('too many attachments.')
+    total = 0
+    for index, (path, size) in enumerate(zip(attachment_paths, attachment_sizes, strict=False)):
+        if not isinstance(path, str) or not path:
+            raise InvalidTask(f'invalid path at {index}.')
+        if isinstance(size, bool) or not isinstance(size, int) or size < 0:
+            raise InvalidTask(f'invalid size at {index}.')
+        if size > 6 * 1024 * 1024:
+            raise InvalidTask('file exceeds per-file cap.')
+        total += size
+        if total > 10 * 1024 * 1024:
+            raise InvalidTask('attachments exceed total cap.')
 
 
 def _validate_address(value: Any, field: str) -> None:
@@ -441,7 +467,7 @@ def _non_negative_int(value: Any, field: str) -> int:
 def _int_setting(name: str, default: int) -> int:
     try:
         return int(getattr(settings, name, default))
-    except TypeError, ValueError:
+    except (TypeError, ValueError):
         return default
 
 
