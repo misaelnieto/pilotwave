@@ -117,6 +117,29 @@ Django, so most installations leave all four untouched.
 | `PILOTWAVE_QUEUE_NAME` | No | `pilotwave.email` | Queue to drain. Must match the queue Django enqueues to, or the worker sees an empty queue forever. |
 | `PILOTWAVE_BACKEND_NAME` | No | `default` | Task backend to drain. Must match the backend Django enqueues to. |
 | `PILOTWAVE_ID` | No | `pilotwave-<process id>` | This worker's name, recorded on every task it claims and in log lines. |
+### Html wave: `pilotwave.html`, no SMTP
+
+A **separate** `pilotwave-html` instance renders HTML to PNG; `pilotwave.email`
+and `email` are not modified. `pilotwave.tasks.html`
+enqueues on `pilotwave.html`. Add `pilotwave.html` to your Django
+`TASKS` backend `QUEUES`. Scope a second instance with
+`PILOTWAVE_QUEUE_NAME=pilotwave.html` +
+`PILOTWAVE_TASK_PATHS=pilotwave.tasks.html`. Claim and reaper
+filters (`queue_name`, `task_path`, `backend_name`) apply to this queue;
+heartbeat key is wave-specific; `queue_depth_seen` counts only
+the in-scope queue. No Python fallback (P-5).
+
+| Variable | Required? | Default | What it does |
+| -------- | --------- | ------- | ------------ |
+| `PILOTWAVE_OBSCURA_BIN` | No | `obscura` | Obscura executable name/path. Obscura is an **external binary**, not linked. Missing => `pilotwave_html` obscura-missing. |
+| `PILOTWAVE_OBSCURA_SETTLE_SECS` | No | `1` | Post-load settle seconds passed to obscura `--wait`. |
+| `PILOTWAVE_OBSCURA_OUTPUT_ROOTS` | No | *(empty = deny all)* | Comma-separated absolute prefixes for rendered PNG output. Canonicalized; symlinks rejected; `/proc` `/sys` `/dev` `/etc` denied; output must stay under a root. Fail-closed. |
+| `PILOTWAVE_TASK_TIMEOUT_SECS` | No | `30` | Also bounds a single Obscura render. |
+
+`html` payload: `{"args": [], "kwargs": {"html": "<p>...</p>", "output_path": "/abs/...png"}}`.
+Only compiled HTML is accepted; `html` <= 1 MiB; `args_kwargs` <= 2 MiB.
+`pilotwave-html` does not require SMTP configuration.
+
 
 `PILOTWAVE_ID` accepts letters, digits, `_` and `-`, up to 64
 characters. Anything else — spaces, slashes, quotes, an empty value —
@@ -286,7 +309,7 @@ shown:
 PILOTWAVE_DATABASE_URL=postgres://pilotwave_worker:CHANGEME@db.internal:5432/pilotwave?sslmode=require
 PILOTWAVE_DATABASE_URL_RO=postgres://pilotwave_reader:CHANGEME@db.internal:5432/pilotwave?sslmode=require
 PILOTWAVE_QUEUE_NAME=pilotwave.email
-PILOTWAVE_BACKEND_NAME=default
+PILOTWAVE_BACKEND_NAME=pilotwave
 PILOTWAVE_TASK_PATHS=pilotwave.tasks.mail_notification
 PILOTWAVE_ID=web-1
 PILOTWAVE_POLL_MIN_MS=1500
@@ -310,3 +333,14 @@ PILOTWAVE_LOG_FILE=/var/log/pilotwave/worker.log
 
 - [01-QUICKSTART.md](01-QUICKSTART.md) To review quick start steps
 - [03-DEPLOYMENT.md](03-DEPLOYMENT.md) To read about production setup
+
+## CLI output (stdout/stderr)
+
+- `stdout` carries parseable results (status table, `is-alive` line, `log`
+  content); diagnostics go to `stderr`.
+- `--verbose` enables `INFO`/`DEBUG` diagnostics; `--quiet` silences
+  `INFO`/`WARN` (errors still print).
+- One-shot commands (`status`, `list`, `inspect`, `stop`) suppress `INFO`
+  unless `--verbose`; `status` prints a warning count instead of the full
+  text (use `--verbose` to see them).
+- `status --plain` keeps the legacy ASCII table for scripts/tests.

@@ -7,7 +7,7 @@
 `just build` runs:
 
 ```bash
-uv run maturin build --release --manifest-path rust-worker/Cargo.toml \
+uv run maturin build --release --manifest-path rust/crates/pilotwave-bins/Cargo.toml \
   --target x86_64-unknown-linux-musl --out dist
 ```
 
@@ -16,12 +16,12 @@ installed into the virtualenv's `bin/`. `uv add pilotwave` therefore installs
 both the Django app and the executable.
 
 > The `--target` flag is explicit because maturin invokes cargo from the repo
-> root, where `rust-worker/.cargo/config.toml` is not auto-discovered. Without
+> root, where `rust/.cargo/config.toml` is not auto-discovered. Without
 > it, the wheel would silently contain a glibc-linked binary.
 
 ## Target
 
-The Rust target is hardcoded in `rust-worker/.cargo/config.toml`:
+The Rust target is hardcoded in `rust/.cargo/config.toml`:
 
 ```toml
 [build]

@@ -1,0 +1,20 @@
+[package]
+name = "pilotwave-email"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Pilotwave worker that claims and executes email tasks"
+
+[[bin]]
+name = "pilotwave-email"
+path = "src/main.rs"
+
+[dependencies]
+pilotwave.workspace = true
+lettre = { version = "0.11.23", default-features = false, features = ["builder", "hostname", "smtp-transport", "tokio1", "tokio1-rustls", "ring", "webpki-roots"] }
+clap.workspace = true
+rich_rust.workspace = true
+tokio.workspace = true

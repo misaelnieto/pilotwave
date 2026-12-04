@@ -1,0 +1,62 @@
+{
+  "task_path": "pilotwave.tasks.image_crop",
+  "queue_name": "pilotwave.image",
+  "backend": "pilotwave",
+  "priority": 0,
+  "takes_context": false,
+  "parameters": {
+    "additionalProperties": false,
+    "properties": {
+      "input_path": {
+        "title": "Input Path",
+        "type": "string"
+      },
+      "output_path": {
+        "title": "Output Path",
+        "type": "string"
+      },
+      "left": {
+        "title": "Left",
+        "type": "integer"
+      },
+      "top": {
+        "title": "Top",
+        "type": "integer"
+      },
+      "width": {
+        "title": "Width",
+        "type": "integer"
+      },
+      "height": {
+        "title": "Height",
+        "type": "integer"
+      },
+      "format": {
+        "anyOf": [
+          {
+            "enum": [
+              "png",
+              "jpeg",
+              "webp"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Format"
+      }
+    },
+    "required": [
+      "input_path",
+      "output_path",
+      "left",
+      "top",
+      "width",
+      "height"
+    ],
+    "type": "object"
+  }
+}

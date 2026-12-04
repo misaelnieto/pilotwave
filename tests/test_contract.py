@@ -12,41 +12,35 @@ from pathlib import Path
 import pytest
 from django_tasks_db.models import DBTaskResult
 
-from pilotwave.tasks import TASK_RUN_AFTER_SENTINEL, mail_notification
+from pilotwave.tasks import TASK_RUN_AFTER_SENTINEL, email
 
 # No on_commit deferral: `Task.enqueue` INSERTs synchronously, so plain
 # `django_db` suffices (the old `transaction=True` trap is gone with the
 # wrapper).
 pytestmark = [pytest.mark.django_db]
 
+EMAIL_KWARGS = {
+    'subject': 'Hola',
+    'message': 'cuerpo',
+    'from_email': 'team@example.com',
+    'recipient_list': ['team@example.com'],
+}
+
 
 def test_enqueue_writes_contract_row():
-    mail_notification.enqueue(
-        to='team@example.com',
-        subject='Hola',
-        reference='ref-1',
-        text_body='cuerpo',
-    )
+    email.enqueue(**EMAIL_KWARGS)
 
     row = DBTaskResult.objects.get()
     assert row.status == 'READY'
     assert row.queue_name == 'pilotwave.email'
-    assert row.backend_name == 'default'
+    assert row.backend_name == 'pilotwave'
     assert row.run_after == TASK_RUN_AFTER_SENTINEL
     assert row.worker_ids == []
-    assert row.task_path == mail_notification.module_path
+    assert row.task_path == email.module_path
     assert row.exception_class_path == ''
 
     payload = json.loads(json.dumps(row.args_kwargs))
-    assert payload == {
-        'args': [],
-        'kwargs': {
-            'reference': 'ref-1',
-            'to': 'team@example.com',
-            'subject': 'Hola',
-            'text_body': 'cuerpo',
-        },
-    }
+    assert payload == {'args': [], 'kwargs': EMAIL_KWARGS}
     # django-tasks-db stores {"args": [], "kwargs": {...}} with no root key.
     assert set(payload) == {'args', 'kwargs'}
     assert 'schema' not in payload
@@ -54,9 +48,7 @@ def test_enqueue_writes_contract_row():
 
 
 def test_ready_queryset_excludes_deferred_rows():
-    mail_notification.using(queue_name='pilotwave.email').enqueue(
-        reference='ref-2', to='a@b.com', subject='s', text_body='x'
-    )
+    email.using(queue_name='pilotwave.email').enqueue(**EMAIL_KWARGS)
     assert DBTaskResult.objects.ready().count() == 1
 
     # A deferred row (future run_after, not the sentinel) is not ready.
@@ -68,10 +60,10 @@ def test_ready_queryset_excludes_deferred_rows():
     assert DBTaskResult.objects.ready().count() == 1
 
 
-def test_payload_examples_match_the_contract():
+def test_payload_examples_match_the_contract_envelope():
     contracts = Path(__file__).resolve().parents[1] / 'contracts' / 'payloads'
-    for name in ('email-v1.json', 'email-v1-attachments.json'):
-        payload = json.loads((contracts / name).read_text())
+    for path in contracts.glob('*.json'):
+        payload = json.loads(path.read_text())
         assert set(payload) == {'args', 'kwargs'}
         assert 'schema' not in payload
         assert 'schema' not in payload['kwargs']

@@ -216,12 +216,10 @@ under normal operation a mail is sent exactly once no matter how
 many workers you run. The exception is a crash mid-send:
 after a worker dies, its in-flight task returns to the queue and
 another worker picks it up — possibly sending a mail that already
-went out. Delivery is therefore at-least-once.
-
-Make your producers idempotent by `reference`: enqueue with a stable
-business key (the [quickstart](01-QUICKSTART.md) uses
-`reference=f"order-{order.id}"`) and design the receiving end so a
-repeated `reference` is harmless — the second delivery of
+went out. Delivery is therefore at-least-once: no worker-side dedupe key
+exists. If repeats are harmful, deduplicate in your own domain
+(e.g. record a stable business key such as `order-42` before acting,
+and treat a repeated delivery as harmless) — the second delivery of
 `order-42` must not charge or notify twice.
 
 ## Hardening checklist

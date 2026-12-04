@@ -1,0 +1,55 @@
+{
+  "task_path": "pilotwave.tasks.email",
+  "queue_name": "pilotwave.email",
+  "backend": "pilotwave",
+  "priority": 0,
+  "takes_context": false,
+  "parameters": {
+    "additionalProperties": false,
+    "properties": {
+      "subject": {
+        "title": "Subject",
+        "type": "string"
+      },
+      "message": {
+        "title": "Message",
+        "type": "string"
+      },
+      "from_email": {
+        "title": "From Email",
+        "type": "string"
+      },
+      "recipient_list": {
+        "items": {
+          "type": "string"
+        },
+        "title": "Recipient List",
+        "type": "array"
+      },
+      "fail_silently": {
+        "default": false,
+        "title": "Fail Silently",
+        "type": "boolean"
+      },
+      "html_message": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Html Message"
+      }
+    },
+    "required": [
+      "subject",
+      "message",
+      "from_email",
+      "recipient_list"
+    ],
+    "type": "object"
+  }
+}

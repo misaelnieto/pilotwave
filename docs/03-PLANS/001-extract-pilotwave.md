@@ -41,13 +41,13 @@ up:
 - [x] 7.2 Python side, contract-driven. Files: `python/`, `tests/`.
   Adjusted to the contract: `schema` key ignored everywhere (P-6), no
   host-app imports, no fallback sender (P-5 decision).
-- [x] 7.3 Rust persistence core. Files: `rust-worker/src/db/**`,
-  `rust-worker/src/contract.rs`, `rust-worker/Cargo.toml`. Ported the queue
+- [x] 7.3 Rust persistence core. Files: `rust/src/db/**`,
+  `rust/src/contract.rs`, `rust/Cargo.toml`. Ported the queue
   access layer and wired the real dependencies. Must compile with
   `cargo check`.
 - [x] 7.4 Rust execution + CLI. Files: `mailer.rs`, `attachments.rs`,
   `retry.rs`, `heartbeat.rs`, `worker.rs`, `daemon.rs`, `cli.rs`, `log.rs`,
-  `logging.rs`, `proc.rs`, `config.rs`, `main.rs` in `rust-worker/src/`.
+  `logging.rs`, `proc.rs`, `config.rs`, `main.rs` in `rust/src/`.
 - [x] 7.5 Adversarial review of plan + P-1..P-6. Markdown only (`docs/`,
   `contracts/CONTRACT.md`). No code changes. Verdicts recorded in
   `docs/02-DECISIONS/002-pending-decisions.md` and `contracts/CONTRACT.md`:

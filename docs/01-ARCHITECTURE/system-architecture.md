@@ -19,22 +19,24 @@ rules; the Rust worker owns delivery.
 
 An installable Django app exposing:
 
-- `mail_notification(...)`: the shipped task enqueued directly via the
-  Django Tasks API (`mail_notification.enqueue(...)`), on the
+- `email(...)`: the shipped task enqueued directly via the
+  Django Tasks API (`email.enqueue(...)`), on the
   `pilotwave.email` queue. The worker validates every row.
+- `html(...)`: renders producer-supplied HTML to PNG on `pilotwave.html`.
+- `image_*`: processes existing image files on `pilotwave.image`.
 - `PilotwaveHeartbeat`: the one model Pilotwave owns.
-- No Python sender ships in v1 (P-5 decided): the `pilotwave.email`
-  queue is drained only by `pilotwave-worker`.
+- No Python executor ships in v1 (P-5 decided): every `pilotwave.*`
+  queue is drained only by its wave binary (`pilotwave-email`,
+  `pilotwave-image`, `pilotwave-html`).
 
-### Rust binary (`rust-worker/`)
+### Rust workspace (`rust/`)
 
-`pilotwave-worker` claims rows from
-`django_tasks_database_dbtaskresult`, validates the payload against
-`contracts/CONTRACT.md`, sends via SMTP and finalizes the row. It writes the
-heartbeat row as an explicit, test-covered exception.
-
-The binary is compiled for `x86_64-unknown-linux-musl` and shipped inside the
-Python wheel by maturin (`bindings = "bin"`).
+The workspace provides one core library plus one binary per wave:
+`pilotwave-email`, `pilotwave-image`, `pilotwave-html`. Each binary claims
+rows from `django_tasks_database_dbtaskresult`, validates the payload against
+`contracts/CONTRACT.md`, and finalizes the row. Obscura is an external binary
+(`PILOTWAVE_OBSCURA_BIN`) used only by `pilotwave-html`. The binaries are
+compiled for `x86_64-unknown-linux-musl` and shipped inside the Python wheel.
 
 ### Contract (`contracts/`)
 
@@ -43,8 +45,8 @@ contract fixtures: Python via an ORM round-trip, Rust via `include_str!`.
 
 ## Data flow
 
-1. Producer renders bodies and calls `mail_notification.enqueue(...)` with
-   primitives and an opaque `reference` (inside `transaction.on_commit`
+1. Producer renders bodies and calls `mail_notification.enqueue(...)`
+   with plain JSON kwargs (inside `transaction.on_commit`
    when already in a transaction — `enqueue` INSERTs immediately).
 2. `django-tasks-db` inserts a `READY` row with `run_after = 9999-01-01`
    sentinel and `args_kwargs = {"args": [], "kwargs": {...}}`.
@@ -65,4 +67,4 @@ host Django model tables.
 ## Platform
 
 Wheels target Linux x86_64 only. The Rust target is hardcoded to musl in
-`rust-worker/.cargo/config.toml` for maximum compatibility.
+`rust/.cargo/config.toml` for maximum compatibility.

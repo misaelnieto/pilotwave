@@ -106,7 +106,6 @@ def ship_order(request, order_id):
     mail_notification.enqueue(
         to=order.customer_email,
         subject="Your order shipped",
-        reference=f"order-{order.id}",
         text_body="Hi, your order is on its way.",
     )
     return HttpResponse("Shipping email queued.")
