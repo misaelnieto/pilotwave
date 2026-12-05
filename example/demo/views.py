@@ -23,6 +23,10 @@ DEFAULT_TO = 'team@example.com'
 DEFAULT_FROM = 'noreply@example.com'
 DEFAULT_SUBJECT = 'Pilotwave example'
 DEFAULT_HTML = '<p>Hello from the Pilotwave example app.</p>'
+DEFAULT_HTML_WIDTH = 1280
+DEFAULT_HTML_HEIGHT = 720
+DEFAULT_HTML_WAIT_MS = 1000
+DEFAULT_HTML_TIMEOUT_SECS = 30
 DEFAULT_IMAGE_WIDTH = 128
 DEFAULT_IMAGE_OPERATION = 'thumbnail'
 
@@ -343,11 +347,29 @@ def html_view(request):
     if request.method == 'POST':
         html_text = request.POST.get('html', '').strip() or DEFAULT_HTML
         output_path = request.POST.get('html_output_path', '').strip() or str(html_output)
-        transaction.on_commit(lambda: html.enqueue(html=html_text, output_path=output_path))
+        width = _int_or_none(request.POST.get('width')) or DEFAULT_HTML_WIDTH
+        height = _int_or_none(request.POST.get('height')) or DEFAULT_HTML_HEIGHT
+        wait_ms = _int_or_none(request.POST.get('wait_ms')) or DEFAULT_HTML_WAIT_MS
+        timeout_secs = (
+            _int_or_none(request.POST.get('timeout_secs')) or DEFAULT_HTML_TIMEOUT_SECS
+        )
+        payload = {
+            'html': html_text,
+            'output_path': output_path,
+            'width': width,
+            'height': height,
+            'wait_ms': wait_ms,
+            'timeout_secs': timeout_secs,
+        }
+        transaction.on_commit(lambda payload=payload: html.enqueue(**payload))
         return redirect('/html/?sent=html')
     context = {
         'default_html': DEFAULT_HTML,
         'default_html_output': str(html_output),
+        'default_html_width': DEFAULT_HTML_WIDTH,
+        'default_html_height': DEFAULT_HTML_HEIGHT,
+        'default_html_wait_ms': DEFAULT_HTML_WAIT_MS,
+        'default_html_timeout_secs': DEFAULT_HTML_TIMEOUT_SECS,
         'sent': sent,
         'depth': DBTaskResult.objects.filter(
             status='READY', queue_name='pilotwave.html'

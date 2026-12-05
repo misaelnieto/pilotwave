@@ -13,6 +13,22 @@
       <label class="form-label" for="html_output_path">Output path</label>
       <input class="form-control font-monospace" id="html_output_path" name="html_output_path" type="text" value="{{ default_html_output }}" required>
     </div>
+    <div class="field">
+      <label class="form-label" for="width">Width</label>
+      <input class="form-control" id="width" name="width" type="number" min="1" value="{{ default_html_width }}">
+    </div>
+    <div class="field">
+      <label class="form-label" for="height">Height</label>
+      <input class="form-control" id="height" name="height" type="number" min="1" value="{{ default_html_height }}">
+    </div>
+    <div class="field">
+      <label class="form-label" for="wait_ms">Wait (ms)</label>
+      <input class="form-control" id="wait_ms" name="wait_ms" type="number" min="1" value="{{ default_html_wait_ms }}">
+    </div>
+    <div class="field">
+      <label class="form-label" for="timeout_secs">Timeout (secs)</label>
+      <input class="form-control" id="timeout_secs" name="timeout_secs" type="number" min="1" value="{{ default_html_timeout_secs }}">
+    </div>
     <div>
       <button class="btn-solid theme-primary" type="submit">Enqueue test html</button>
     </div>

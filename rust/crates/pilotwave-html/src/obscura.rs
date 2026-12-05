@@ -73,7 +73,7 @@ impl ObscuraRenderer {
         let _ = std::fs::remove_file(&screenshot);
 
         let url = format!("file://{}", input_html.display());
-        let wait_secs = format!("{:.3}", wait_ms as f64 / 1000.0);
+        let wait_secs = wait_ms.div_ceil(1000).to_string();
         let timeout_secs = timeout.as_secs().to_string();
 
         let mut cmd = pilotwave::tokio::process::Command::new(&self.binary);
