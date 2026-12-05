@@ -1,0 +1,7 @@
+{% extends "demo/base.html" %}
+{% block title %}Tasks — Pilotwave example{% endblock %}
+{% block content %}
+  <h1>Tasks</h1>
+  <p>READY depth — email: <strong>{{ email_depth }}</strong>, image: <strong>{{ image_depth }}</strong>, html: <strong>{{ html_depth }}</strong></p>
+  {% include "demo/partials/tasks_table.html" %}
+{% endblock %}

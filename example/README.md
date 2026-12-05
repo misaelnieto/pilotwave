@@ -45,10 +45,11 @@ and the READY depth grows by one.
 
 ## Draining the queue (needs the real worker)
 
-Only `pilotwave-worker` (Rust) drains the `pilotwave.email` queue — no Python
-fallback ships (P-5). **Without a live worker the
-enqueued rows stay `READY` forever**; that is expected, not a bug. To drain
-against a real Postgres host project:
+The wave binaries (Rust) drain their queues — `pilotwave-email` for
+`pilotwave.email`, `pilotwave-image` for `pilotwave.image`,
+`pilotwave-html` for `pilotwave.html` — no Python fallback ships (P-5).
+**Without a live worker the enqueued rows stay `READY` forever**; that is
+expected, not a bug. To drain against a real Postgres host project:
 
 ```bash
 just run-worker            # oneshot: claim + send one READY task, then exit

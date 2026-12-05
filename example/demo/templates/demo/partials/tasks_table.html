@@ -1,0 +1,123 @@
+<div class="card mt-4">
+  <div class="card-body">
+    <h2 class="h5 mb-3">Tasks{% if fixed_wave %} ({{ fixed_wave }}){% endif %}</h2>
+    <form method="get" class="hstack gap-2 flex-wrap mb-3 align-items-end">
+      {% if show_wave_filter %}
+        <div class="field mb-0">
+          <label class="form-label" for="filter_wave">Wave</label>
+          <select id="filter_wave" name="filter_wave" class="form-control" style="width:auto">
+            <option value="">All</option>
+            {% for w in wave_choices %}
+              <option value="{{ w }}" {% if filter_wave == w %}selected{% endif %}>{{ w }}</option>
+            {% endfor %}
+          </select>
+        </div>
+      {% endif %}
+      <div class="field mb-0">
+        <label class="form-label" for="filter_status">Status</label>
+        <select id="filter_status" name="filter_status" class="form-control" style="width:auto">
+          <option value="">All</option>
+          {% for s in status_choices %}
+            <option value="{{ s }}" {% if filter_status == s %}selected{% endif %}>{{ s }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div>
+        <button class="btn-solid theme-secondary" type="submit">Filter</button>
+      </div>
+    </form>
+    <div class="table-responsive">
+      <table class="table table-striped table-hover align-middle mb-0">
+        <thead>
+          <tr>
+            <th scope="col">ID</th>
+            <th scope="col">Wave</th>
+            <th scope="col">Status</th>
+            <th scope="col">Task</th>
+            <th scope="col">Error</th>
+            <th scope="col">Enqueued</th>
+            <th scope="col"><span class="visually-hidden">Details</span></th>
+          </tr>
+        </thead>
+        <tbody class="table-group-divider">
+          {% for t in filtered_tasks %}
+            <tr>
+              <td><code>{{ t.id }}</code></td>
+              <td>
+                {% if t.queue_name == 'pilotwave.email' %}<span class="badge theme-primary">email</span>
+                {% elif t.queue_name == 'pilotwave.image' %}<span class="badge theme-secondary">image</span>
+                {% elif t.queue_name == 'pilotwave.html' %}<span class="badge theme-success">html</span>
+                {% else %}{{ t.queue_name }}{% endif %}
+              </td>
+              <td>
+                {% if t.status == 'READY' %}<span class="badge theme-primary">{{ t.status }}</span>
+                {% elif t.status == 'RUNNING' %}<span class="badge theme-secondary">{{ t.status }}</span>
+                {% elif t.status == 'SUCCESSFUL' %}<span class="badge theme-success">{{ t.status }}</span>
+                {% elif t.status == 'FAILED' %}<span class="badge theme-danger">{{ t.status }}</span>
+                {% else %}{{ t.status }}{% endif %}
+              </td>
+              <td><code>{{ t.task_path }}</code></td>
+              <td>
+                {% if t.detail.exception_class_path and t.detail.exception_class_path != '-' %}
+                  <code class="text-truncate d-inline-block" style="max-width: 220px" title="{{ t.detail.exception_class_path }}">{{ t.detail.exception_class_path }}</code>
+                {% else %}
+                  <span class="fg-3">-</span>
+                {% endif %}
+              </td>
+              <td class="text-nowrap">{{ t.enqueued_at }}</td>
+              <td class="text-nowrap">
+                <button type="button" class="btn-solid theme-secondary btn-sm" data-bs-toggle="dialog" data-bs-target="#taskDialog-{{ t.id }}">View details</button>
+              </td>
+            </tr>
+          {% empty %}
+            <tr><td colspan="7" class="text-center fg-3">No tasks.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+{% for t in filtered_tasks %}
+  <dialog class="dialog dialog-lg dialog-scrollable" id="taskDialog-{{ t.id }}" aria-labelledby="taskDialogLabel-{{ t.id }}">
+    <div class="dialog-header">
+      <h1 class="dialog-title font-monospace" id="taskDialogLabel-{{ t.id }}">{{ t.id }}</h1>
+      <button type="button" class="btn-close" data-bs-dismiss="dialog" aria-label="Close"></button>
+    </div>
+    <div class="dialog-body">
+      <dl class="row mb-3">
+        <dt class="col-sm-3">status</dt>
+        <dd class="col-sm-9"><code>{{ t.detail.status }}</code></dd>
+        <dt class="col-sm-3">task_path</dt>
+        <dd class="col-sm-9"><code>{{ t.detail.task_path }}</code></dd>
+        <dt class="col-sm-3">queue_name</dt>
+        <dd class="col-sm-9"><code>{{ t.detail.queue_name }}</code></dd>
+        <dt class="col-sm-3">backend_name</dt>
+        <dd class="col-sm-9"><code>{{ t.detail.backend_name }}</code></dd>
+        <dt class="col-sm-3">priority</dt>
+        <dd class="col-sm-9"><code>{{ t.detail.priority }}</code></dd>
+        <dt class="col-sm-3">run_after</dt>
+        <dd class="col-sm-9"><code>{{ t.detail.run_after }}</code></dd>
+        <dt class="col-sm-3">enqueued_at</dt>
+        <dd class="col-sm-9"><code>{{ t.detail.enqueued_at }}</code></dd>
+        <dt class="col-sm-3">started_at</dt>
+        <dd class="col-sm-9"><code>{{ t.detail.started_at }}</code></dd>
+        <dt class="col-sm-3">finished_at</dt>
+        <dd class="col-sm-9"><code>{{ t.detail.finished_at }}</code></dd>
+        <dt class="col-sm-3">worker_ids</dt>
+        <dd class="col-sm-9"><code>{{ t.detail.worker_ids }}</code></dd>
+        <dt class="col-sm-3">return_value</dt>
+        <dd class="col-sm-9"><pre class="mb-0">{{ t.detail.return_value }}</pre></dd>
+        <dt class="col-sm-3">exception_class_path</dt>
+        <dd class="col-sm-9"><code>{{ t.detail.exception_class_path }}</code></dd>
+      </dl>
+      <h2 class="h6">traceback</h2>
+      <pre class="p-2 border rounded overflow-auto" style="max-height: 240px">{{ t.detail.traceback }}</pre>
+      <h2 class="h6 mt-3">args_kwargs</h2>
+      <pre class="p-2 border rounded overflow-auto" style="max-height: 240px">{{ t.detail.args_kwargs }}</pre>
+    </div>
+    <div class="dialog-footer">
+      <button type="button" class="btn-solid theme-secondary" data-bs-dismiss="dialog">Close</button>
+    </div>
+  </dialog>
+{% endfor %}
