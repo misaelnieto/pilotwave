@@ -11,6 +11,8 @@ pub mod postgres;
 pub mod scope;
 pub mod store;
 
+pub use postgres::LIST_ORPHANS_SQL;
+pub use postgres::ORPHAN_COUNT_SQL;
 pub use postgres::PostgresTaskStore;
 pub use postgres::sanitize_detail;
 pub use scope::QueueScope;

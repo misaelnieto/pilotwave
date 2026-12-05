@@ -4,7 +4,6 @@ from django.db import migrations, models
 
 
 class Migration(migrations.Migration):
-
     dependencies = [
         ('pilotwave', '0001_initial'),
     ]
@@ -13,7 +12,9 @@ class Migration(migrations.Migration):
         migrations.AlterField(
             model_name='pilotwaveheartbeat',
             name='key',
-            field=models.CharField(max_length=100, primary_key=True, serialize=False, verbose_name='key'),
+            field=models.CharField(
+                max_length=100, primary_key=True, serialize=False, verbose_name='key'
+            ),
         ),
         migrations.AlterField(
             model_name='pilotwaveheartbeat',

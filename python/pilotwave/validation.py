@@ -467,7 +467,7 @@ def _non_negative_int(value: Any, field: str) -> int:
 def _int_setting(name: str, default: int) -> int:
     try:
         return int(getattr(settings, name, default))
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return default
 
 

@@ -17,10 +17,16 @@ pub fn run(env: &Env) -> Result<(), pilotwave::CoreError> {
     if !cfg.obscura_bin.exists() {
         checks.push(DoctorCheck::fail(
             "obscura binary",
-            format!("{} (install obscura or set PILOTWAVE_OBSCURA_BIN)", cfg.obscura_bin.display()),
+            format!(
+                "{} (install obscura or set PILOTWAVE_OBSCURA_BIN)",
+                cfg.obscura_bin.display()
+            ),
         ));
         print_doctor_report("Pilotwave HTML Doctor", &checks);
-        return Err(format!("obscura binary not found: {}", cfg.obscura_bin.display()));
+        return Err(format!(
+            "obscura binary not found: {}",
+            cfg.obscura_bin.display()
+        ));
     }
     #[cfg(unix)]
     {
@@ -32,7 +38,10 @@ pub fn run(env: &Env) -> Result<(), pilotwave::CoreError> {
                 format!("{} (chmod +x)", cfg.obscura_bin.display()),
             ));
             print_doctor_report("Pilotwave HTML Doctor", &checks);
-            return Err(format!("obscura binary not executable: {}", cfg.obscura_bin.display()));
+            return Err(format!(
+                "obscura binary not executable: {}",
+                cfg.obscura_bin.display()
+            ));
         }
     }
     checks.push(DoctorCheck::ok(
@@ -55,7 +64,10 @@ pub fn run(env: &Env) -> Result<(), pilotwave::CoreError> {
                 all_exist = false;
                 checks.push(DoctorCheck::fail(
                     "output root",
-                    format!("{} (create it or fix PILOTWAVE_OBSCURA_OUTPUT_ROOTS)", root.display()),
+                    format!(
+                        "{} (create it or fix PILOTWAVE_OBSCURA_OUTPUT_ROOTS)",
+                        root.display()
+                    ),
                 ));
             }
         }

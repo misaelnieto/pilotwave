@@ -56,6 +56,7 @@ pub struct CycleBeat {
     pub task_id: String,
     pub error_code: Option<String>,
     pub queue_depth_seen: i64,
+    pub orphan_depth_seen: i64,
 }
 
 /// Self-recycling by task count. Pure function, testable.
@@ -142,12 +143,22 @@ pub(crate) async fn connect_with_backoff(database_url: &str) -> Option<sqlx::pos
     }
 }
 
+/// State for orphan-check warnings (transition + 10-minute reminder).
+#[derive(Debug, Default)]
+pub struct OrphanState {
+    pub last_count: i64,
+    pub last_warn: Option<std::time::Instant>,
+    pub initialized: bool,
+}
+
 /// Worker oneshot/loop: `config` for scope, `store` for the DB, `handler` for
 /// domain execution.
 pub struct Worker<H> {
     config: Config,
     store: PostgresTaskStore,
     handler: H,
+    orphan_depth_seen: std::sync::atomic::AtomicI64,
+    orphan_state: std::sync::Mutex<OrphanState>,
 }
 
 impl<H: TaskHandler + Send + Sync + 'static> Worker<H> {
@@ -158,6 +169,8 @@ impl<H: TaskHandler + Send + Sync + 'static> Worker<H> {
             config,
             store,
             handler,
+            orphan_depth_seen: std::sync::atomic::AtomicI64::new(0),
+            orphan_state: std::sync::Mutex::new(OrphanState::default()),
         }
     }
 
@@ -173,11 +186,7 @@ impl<H: TaskHandler + Send + Sync + 'static> Worker<H> {
     }
 
     /// `status` with optional plain (legacy) rendering for the queue table.
-    pub async fn run_status_plain(
-        &self,
-        daemon: Option<&DaemonInfo>,
-        plain: bool,
-    ) -> Result<()> {
+    pub async fn run_status_plain(&self, daemon: Option<&DaemonInfo>, plain: bool) -> Result<()> {
         let status = self.store.queue_status().await?;
         if plain {
             println!("{}", cli::render_status_table(&status));
@@ -191,6 +200,8 @@ impl<H: TaskHandler + Send + Sync + 'static> Worker<H> {
                 cli::print_daemon_status(info);
             }
         }
+        let orphans = self.store.count_orphans().await.unwrap_or(0);
+        println!("orphans={orphans}");
         match self.store.read_heartbeat().await? {
             Some(hb) => {
                 if plain {
@@ -313,6 +324,29 @@ impl<H: TaskHandler + Send + Sync + 'static> Worker<H> {
     /// `list` with optional plain (legacy) rendering for the task table.
     pub async fn run_list_plain(&self, query: &ListQuery, plain: bool) -> Result<()> {
         let tasks = self.store.list_tasks(query).await?;
+        if plain {
+            cli::print_task_list(&tasks);
+        } else {
+            cli::print_task_list_rich(&tasks);
+        }
+        Ok(())
+    }
+
+    /// `list orphans`: global unscoped listing of orphaned tasks.
+    pub async fn run_list_orphans(&self, pagination: &cli::Pagination) -> Result<()> {
+        self.run_list_orphans_plain(pagination, false).await
+    }
+
+    pub async fn run_list_orphans_plain(
+        &self,
+        pagination: &cli::Pagination,
+        plain: bool,
+    ) -> Result<()> {
+        pagination.validate().map_err(invalid_input)?;
+        let tasks = self
+            .store
+            .list_orphans(pagination.limit, pagination.offset)
+            .await?;
         if plain {
             cli::print_task_list(&tasks);
         } else {
@@ -491,6 +525,15 @@ impl<H: TaskHandler + Send + Sync + 'static> Worker<H> {
     }
 
     pub async fn drain_once(&self) -> Result<Option<CycleBeat>> {
+        // Global orphan check per cycle (unscoped, all known pairs).
+        let orphans = self.store.count_orphans().await.unwrap_or_else(|err| {
+            logging::warn(&format!("orphan check failed: {err}"));
+            self.orphan_depth_seen
+                .load(std::sync::atomic::Ordering::Relaxed)
+        });
+        self.orphan_depth_seen
+            .store(orphans, std::sync::atomic::Ordering::Relaxed);
+        self.warn_orphan_transition(orphans);
         match self.claim_one().await? {
             Some((due, task)) => {
                 let id = task.id.clone();
@@ -499,10 +542,42 @@ impl<H: TaskHandler + Send + Sync + 'static> Worker<H> {
                     task_id: id,
                     error_code,
                     queue_depth_seen: due,
+                    orphan_depth_seen: orphans,
                 }))
             }
             None => Ok(None),
         }
+    }
+
+    fn warn_orphan_transition(&self, new: i64) {
+        let mut state = self.orphan_state.lock().unwrap();
+        let now = std::time::Instant::now();
+        let mut should_warn = false;
+        if !state.initialized {
+            state.initialized = true;
+            if new > 0 {
+                should_warn = true;
+            }
+        } else if new != state.last_count {
+            should_warn = true;
+        }
+        if !should_warn
+            && new > 0
+            && state
+                .last_warn
+                .map(|t| t.elapsed() >= std::time::Duration::from_secs(600))
+                .unwrap_or(true)
+        {
+            should_warn = true;
+        }
+        if should_warn {
+            logging::warn(&format!(
+                "orphan depth: {new} (previous {})",
+                state.last_count
+            ));
+            state.last_warn = Some(now);
+        }
+        state.last_count = new;
     }
 
     /// Write the heartbeat best-effort: a failure here never aborts
@@ -516,8 +591,13 @@ impl<H: TaskHandler + Send + Sync + 'static> Worker<H> {
         last_task_attempt: &Option<u32>,
     ) {
         let pid = std::process::id();
+        let orphan_depth_seen = self
+            .orphan_depth_seen
+            .load(std::sync::atomic::Ordering::Relaxed);
         let meta = heartbeat::render_metadata(&heartbeat::BeatCounters {
+            queue_name: self.config.queue_name.clone(),
             queue_depth_seen: due_seen,
+            orphan_depth_seen,
             tasks_processed: processed,
             last_task_id: last_task_id.clone(),
             last_error_code: last_error_code.clone(),
@@ -614,14 +694,26 @@ impl<H: TaskHandler + Send + Sync + 'static> Worker<H> {
                     started.elapsed().as_secs()
                 ));
                 worker
-                    .beat(due_seen, processed, &last_task_id, &last_error_code, &last_task_attempt)
+                    .beat(
+                        due_seen,
+                        processed,
+                        &last_task_id,
+                        &last_error_code,
+                        &last_task_attempt,
+                    )
                     .await;
                 return Ok(LoopEnd::Recycle);
             }
             // Pre-drain beat (before each send; with a 30 s send this is
             // the one keeping the row fresh).
             worker
-                .beat(due_seen, processed, &last_task_id, &last_error_code, &last_task_attempt)
+                .beat(
+                    due_seen,
+                    processed,
+                    &last_task_id,
+                    &last_error_code,
+                    &last_task_attempt,
+                )
                 .await;
             cli::print_fg_status("Fetching next task…");
             match worker.claim_one().await {
@@ -644,7 +736,10 @@ impl<H: TaskHandler + Send + Sync + 'static> Worker<H> {
                             loop {
                                 tokio::time::sleep(Duration::from_secs(1)).await;
                                 elapsed = elapsed.saturating_add(1);
-                                eprint!("\r\x1b[2KWorking on {} [{}s / {}s]", ticker_id, elapsed, timeout_secs);
+                                eprint!(
+                                    "\r\x1b[2KWorking on {} [{}s / {}s]",
+                                    ticker_id, elapsed, timeout_secs
+                                );
                                 use std::io::Write;
                                 let _ = std::io::stderr().flush();
                                 if !warned && timeout_secs > 0 && elapsed >= timeout_secs {
@@ -710,7 +805,13 @@ impl<H: TaskHandler + Send + Sync + 'static> Worker<H> {
                     // Post-drain beat (after each send, with counters
                     // already updated).
                     worker
-                        .beat(due_seen, processed, &last_task_id, &last_error_code, &last_task_attempt)
+                        .beat(
+                            due_seen,
+                            processed,
+                            &last_task_id,
+                            &last_error_code,
+                            &last_task_attempt,
+                        )
                         .await;
                     empty = if did_work { 0 } else { empty.saturating_add(1) };
                     let delay = idle_delay(empty, worker.config.poll_min, worker.config.poll_max);

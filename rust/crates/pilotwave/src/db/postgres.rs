@@ -239,6 +239,57 @@ const REAPER_SQL: &str = r#"
       AND worker_ids->>-1 LIKE 'pilotwave-%'
     "#;
 
+pub const ORPHAN_COUNT_SQL: &str = r#"
+    SELECT count(*)::bigint
+    FROM django_tasks_database_dbtaskresult
+    WHERE status = 'READY'
+      AND (run_after <= NOW() OR run_after = '9999-01-01T00:00:00Z')
+      AND (
+            (queue_name = 'pilotwave.email' AND backend_name = 'pilotwave'
+             AND task_path = 'pilotwave.tasks.email')
+         OR (queue_name = 'pilotwave.image' AND backend_name = 'pilotwave'
+             AND task_path IN (
+                 'pilotwave.tasks.image_thumbnail',
+                 'pilotwave.tasks.image_resize',
+                 'pilotwave.tasks.image_rotate',
+                 'pilotwave.tasks.image_crop',
+                 'pilotwave.tasks.image_convert',
+                 'pilotwave.tasks.image_optimize'
+             ))
+         OR (queue_name = 'pilotwave.html' AND backend_name = 'pilotwave'
+             AND task_path = 'pilotwave.tasks.html')
+      )
+    "#;
+
+pub const LIST_ORPHANS_SQL: &str = r#"
+    SELECT
+        id::text AS id,
+        task_path,
+        priority,
+        to_char(enqueued_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS enqueued_at
+    FROM django_tasks_database_dbtaskresult
+    WHERE status = 'READY'
+      AND (run_after <= NOW() OR run_after = '9999-01-01T00:00:00Z')
+      AND (
+            (queue_name = 'pilotwave.email' AND backend_name = 'pilotwave'
+             AND task_path = 'pilotwave.tasks.email')
+         OR (queue_name = 'pilotwave.image' AND backend_name = 'pilotwave'
+             AND task_path IN (
+                 'pilotwave.tasks.image_thumbnail',
+                 'pilotwave.tasks.image_resize',
+                 'pilotwave.tasks.image_rotate',
+                 'pilotwave.tasks.image_crop',
+                 'pilotwave.tasks.image_convert',
+                 'pilotwave.tasks.image_optimize'
+             ))
+         OR (queue_name = 'pilotwave.html' AND backend_name = 'pilotwave'
+             AND task_path = 'pilotwave.tasks.html')
+      )
+    ORDER BY priority DESC, enqueued_at ASC
+    LIMIT $1
+    OFFSET $2
+    "#;
+
 const INSPECT_SQL: &str = r#"
     SELECT
         id::text AS id,
@@ -288,6 +339,20 @@ impl TaskStore for PostgresTaskStore {
             .bind(&self.scope.backend_name)
             .bind(&self.scope.task_paths)
             .fetch_one(&self.pool)
+            .await
+    }
+
+    async fn count_orphans(&self) -> Result<i64, sqlx::Error> {
+        sqlx::query_scalar::<_, i64>(ORPHAN_COUNT_SQL)
+            .fetch_one(&self.pool)
+            .await
+    }
+
+    async fn list_orphans(&self, limit: i64, offset: i64) -> Result<Vec<ListedTask>, sqlx::Error> {
+        sqlx::query_as::<_, ListedTask>(LIST_ORPHANS_SQL)
+            .bind(limit)
+            .bind(offset)
+            .fetch_all(&self.pool)
             .await
     }
 

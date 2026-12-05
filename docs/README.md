@@ -8,10 +8,9 @@ describe intent and decisions; the executable contract is in
 
 | Section                                       | Purpose                                            |
 | --------------------------------------------- | -------------------------------------------------- |
-| [01-ARCHITECTURE](01-ARCHITECTURE/)           | What Pilotwave is and how the pieces interact      |
+| [01-ARCHITECTURE](01-ARCHITECTURE/)           | What Pilotwave is and how the pieces interact, requirements, and roadmap |
 | [02-DECISIONS](02-DECISIONS/)                 | Decisions, including the pending ones from the brief |
 | [03-PLANS](03-PLANS/)                         | Extraction and implementation plans                |
-| [04-ROADMAP](04-ROADMAP/)                       | Future features, explicitly not implemented        |
 | [05-DEVELOPERS](05-DEVELOPERS/)               | Build, test, CI and operations                     |
 | [06-AUDITS](06-AUDITS/)                       | Security audits and reviews                        |
 | [07-USER-GUIDE](07-USER-GUIDE/)               | Black-box user docs (SSOT for installing,          |

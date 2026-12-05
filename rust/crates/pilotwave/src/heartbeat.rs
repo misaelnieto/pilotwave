@@ -14,6 +14,8 @@
 
 /// Row key: reuses the contract (single source).
 pub use crate::contract::HEARTBEAT_KEY;
+/// Namespaced heartbeat key for a wave queue (re-export).
+pub use crate::contract::heartbeat_key;
 
 /// `metadata` schema version (starts at 1).
 pub const HEARTBEAT_VERSION: u32 = 1;
@@ -36,8 +38,12 @@ pub fn freshness(age_secs: i64) -> &'static str {
 /// Everything comes from the DB (counts) or from our own `/proc`
 /// (best-effort); no field carries PII.
 pub struct BeatCounters {
+    /// Queue this heartbeat belongs to (wave queue name).
+    pub queue_name: String,
     /// Claimable `COUNT READY` seen in this cycle (`due_depth`).
     pub queue_depth_seen: i64,
+    /// Orphan tasks seen in the global orphan check.
+    pub orphan_depth_seen: i64,
     /// Tasks processed since process start.
     pub tasks_processed: u64,
     /// UUID of the last touched task (the id only, never the content).
@@ -60,7 +66,9 @@ pub struct BeatCounters {
 pub fn render_metadata(c: &BeatCounters) -> String {
     serde_json::json!({
         "version": HEARTBEAT_VERSION,
+        "queue_name": c.queue_name,
         "queue_depth_seen": c.queue_depth_seen,
+        "orphan_depth_seen": c.orphan_depth_seen,
         "tasks_processed": c.tasks_processed,
         "last_task_id": c.last_task_id,
         "last_error_code": c.last_error_code,
@@ -78,7 +86,9 @@ mod tests {
 
     fn sample() -> BeatCounters {
         BeatCounters {
+            queue_name: "pilotwave.email".to_owned(),
             queue_depth_seen: 3,
+            orphan_depth_seen: 1,
             tasks_processed: 42,
             last_task_id: Some("11111111-2222-3333-4444-555555555555".to_owned()),
             last_error_code: Some("pilotwave_worker.smtp_transient".to_owned()),
@@ -93,7 +103,9 @@ mod tests {
     fn metadata_lleva_contadores_identidad_y_nulos() {
         let v: serde_json::Value = serde_json::from_str(&render_metadata(&sample())).unwrap();
         assert_eq!(v["version"], 1);
+        assert_eq!(v["queue_name"], "pilotwave.email");
         assert_eq!(v["queue_depth_seen"], 3);
+        assert_eq!(v["orphan_depth_seen"], 1);
         assert_eq!(v["tasks_processed"], 42);
         assert_eq!(v["last_task_id"], "11111111-2222-3333-4444-555555555555");
         assert_eq!(v["last_error_code"], "pilotwave_worker.smtp_transient");
@@ -103,7 +115,9 @@ mod tests {
         assert_eq!(v["rss_kb"], 4192);
         // Missing => null without panicking (/proc best-effort).
         let v: serde_json::Value = serde_json::from_str(&render_metadata(&BeatCounters {
+            queue_name: "pilotwave.email".to_owned(),
             queue_depth_seen: 0,
+            orphan_depth_seen: 0,
             tasks_processed: 0,
             last_task_id: None,
             last_error_code: None,

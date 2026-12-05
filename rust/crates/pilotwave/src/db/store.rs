@@ -8,8 +8,22 @@ use super::models::{ClaimedTask, Heartbeat, InspectedTask, ListQuery, ListedTask
 #[allow(async_fn_in_trait)]
 pub trait TaskStore {
     async fn count_due(&self) -> Result<i64, sqlx::Error>;
+    /// Global (unscoped) count of orphaned (claimable READY) tasks across
+    /// the known pilotwave queue/task pairs.
+    async fn count_orphans(&self) -> Result<i64, sqlx::Error>;
+    /// Alias for [`Self::count_orphans`].
+    async fn orphan_count(&self) -> Result<i64, sqlx::Error> {
+        self.count_orphans().await
+    }
+    /// Alias for [`Self::count_orphans`].
+    async fn orphan_depth(&self) -> Result<i64, sqlx::Error> {
+        self.count_orphans().await
+    }
     async fn queue_status(&self) -> Result<QueueStatus, sqlx::Error>;
     async fn list_tasks(&self, query: &ListQuery) -> Result<Vec<ListedTask>, sqlx::Error>;
+    /// Global (unscoped) listing of orphaned (claimable READY) tasks across
+    /// the known pilotwave queue/task pairs.
+    async fn list_orphans(&self, limit: i64, offset: i64) -> Result<Vec<ListedTask>, sqlx::Error>;
     /// Detail of one row by id, unfiltered by queue (debugging tool).
     async fn inspect(&self, id: &str) -> Result<Option<InspectedTask>, sqlx::Error>;
     async fn claim(&self) -> Result<Option<ClaimedTask>, sqlx::Error>;

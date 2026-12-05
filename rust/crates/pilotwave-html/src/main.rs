@@ -38,7 +38,11 @@ async fn run() -> worker::Result<ExitCode> {
     let is_loop_cmd = matches!(&cli.command, cli::Command::Run(args) if args.fg || args.bg_child);
     let mute_warnings = !cli.verbose;
     let is_alive_cmd = matches!(cli.command, cli::Command::IsAlive(_));
-    if is_alive_cmd { pilotwave::logging::set_mute_warnings(true); } else { pilotwave::logging::set_mute_warnings(mute_warnings); }
+    if is_alive_cmd {
+        pilotwave::logging::set_mute_warnings(true);
+    } else {
+        pilotwave::logging::set_mute_warnings(mute_warnings);
+    }
 
     // Apply html-specific defaults only when the (possibly --env) file does
     // not provide them, so an explicit env file keeps precedence.
@@ -179,7 +183,9 @@ async fn run() -> worker::Result<ExitCode> {
     if let cli::Command::Log(args) = &cli.command {
         if mute_warnings && !cli.quiet {
             let n = pilotwave::logging::warning_count();
-            if n > 0 { pilotwave::logging::print_warning_summary(n); }
+            if n > 0 {
+                pilotwave::logging::print_warning_summary(n);
+            }
         }
         if let Err(err) = pilotwave::log::run_log(&config, args).await {
             return Ok(ExitCode::from(1));
@@ -202,7 +208,9 @@ async fn run() -> worker::Result<ExitCode> {
     if matches!(&cli.command, cli::Command::Run(args) if args.bg && !args.bg_child) {
         if mute_warnings && !cli.quiet {
             let n = pilotwave::logging::warning_count();
-            if n > 0 { pilotwave::logging::print_warning_summary(n); }
+            if n > 0 {
+                pilotwave::logging::print_warning_summary(n);
+            }
         }
         eprintln!("starting daemon...");
         return match pilotwave::daemon::run_bg_parent(&config, cli.verbose, cli.env.as_deref()) {
@@ -224,7 +232,9 @@ async fn run() -> worker::Result<ExitCode> {
     if matches!(cli.command, cli::Command::Stop) {
         if mute_warnings && !cli.quiet {
             let n = pilotwave::logging::warning_count();
-            if n > 0 { pilotwave::logging::print_warning_summary(n); }
+            if n > 0 {
+                pilotwave::logging::print_warning_summary(n);
+            }
         }
         if let Some(pid_path) = config.pid_file.as_ref()
             && let pilotwave::daemon::LockState::Running(pid) = pilotwave::daemon::check(pid_path)
@@ -251,7 +261,9 @@ async fn run() -> worker::Result<ExitCode> {
     if is_loop {
         if mute_warnings && !cli.quiet {
             let n = pilotwave::logging::warning_count();
-            if n > 0 { pilotwave::logging::print_warning_summary(n); }
+            if n > 0 {
+                pilotwave::logging::print_warning_summary(n);
+            }
         }
         let is_bg_child = matches!(&cli.command, cli::Command::Run(args) if args.bg_child);
         return match worker::Worker::run_loop(config, handler, is_bg_child).await? {
@@ -306,12 +318,7 @@ async fn run() -> worker::Result<ExitCode> {
     let scope = db::QueueScope::from(&config);
     let w = worker::Worker::new(
         config,
-        db::PostgresTaskStore::new(
-            pool,
-            scope,
-            worker_id,
-            "pilotwave_worker:pilotwave.html".to_owned(),
-        ),
+        db::PostgresTaskStore::new(pool, scope, worker_id, "pilotwave.html".to_owned()),
         handler,
     );
 
@@ -325,13 +332,16 @@ async fn run() -> worker::Result<ExitCode> {
         cli::Command::Inspect(args) => {
             w.run_inspect(&args.id, args.show_pii).await?;
         }
-        cli::Command::List(args) => {
-            let query = args
-                .command
-                .to_list_query()
-                .map_err(worker::invalid_input)?;
-            w.run_list(&query).await?;
-        }
+        cli::Command::List(args) => match args.command {
+            cli::ListCommand::Orphans(pagination) => {
+                pagination.validate().map_err(worker::invalid_input)?;
+                w.run_list_orphans(&pagination).await?;
+            }
+            other => {
+                let query = other.to_list_query().map_err(worker::invalid_input)?;
+                w.run_list(&query).await?;
+            }
+        },
         cli::Command::Stop => unreachable!(),
         cli::Command::Log(_) => unreachable!(),
         cli::Command::Doctor => unreachable!(),
@@ -374,7 +384,7 @@ async fn run_is_alive_probe(
         pool,
         scope,
         "is-alive".to_owned(),
-        "pilotwave_worker:pilotwave.html".to_owned(),
+        "pilotwave.html".to_owned(),
     );
     worker::Worker::<handler::HtmlHandler>::probe_is_alive(
         &store,

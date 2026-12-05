@@ -50,6 +50,7 @@ dev = [
     "ruff>=0.16.0",
     "python-semantic-release>=9.0.0",
     "pydantic>=2.14.4",
+    "pillow>=13.0.0",
 ]
 
 [tool.maturin]
@@ -59,7 +60,7 @@ dev = [
 # `<name>.data/scripts/...`) and silently ignores `python/`. `python-source`
 # tells maturin to also package the pure-Python `pilotwave` module (and to
 # include `python/` in the sdist), so one wheel provides both
-# `import pilotwave` and the `pilotwave-worker` executable.
+# `import pilotwave` and the `pilotwave-*` wave executables.
 bindings = "bin"
 python-source = "python"
 manifest-path = "rust/crates/pilotwave-bins/Cargo.toml"

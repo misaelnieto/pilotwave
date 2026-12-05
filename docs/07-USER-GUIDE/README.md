@@ -17,9 +17,14 @@ guide never uses `just` or Rust.
 | [02-CONFIGURATION.md](02-CONFIGURATION.md) | Full `PILOTWAVE_*` / `EMAIL_*` reference, attachment roots, dev SMTP without AUTH, read-only DSN. |
 | [03-DEPLOYMENT.md](03-DEPLOYMENT.md) | `run --fg` under systemd/Docker, `is-alive` + cron keep-alive, heartbeat monitoring. |
 
+> [!WARNING]
+> Pilotwave 0.5.x changed significantly (multi-wave: email, image, html).
+> If you are upgrading from an earlier release, re-read this manual — the
+> single-worker/single-queue assumptions no longer apply.
+
 > [!NOTE]
-> The `pilotwave-worker` binary ships Linux-only (musl); macOS and
-> Windows builds are not shipped yet.
+> The `pilotwave-email`, `pilotwave-image`, and `pilotwave-html` binaries
+> ship Linux-only (musl); macOS and Windows builds are not shipped yet.
 
 Prerequisites: Python 3.14, Django 6.x, Postgres 15+, and an SMTP server —
 details in the [quickstart](01-QUICKSTART.md).

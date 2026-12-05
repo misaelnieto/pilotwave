@@ -126,8 +126,11 @@ pub fn run_bg_parent(
             // Another `run --bg` is spawning right now: wait for its daemon
             // instead of spawning a duplicate. A timeout means the other
             // starter died without publishing; the next cron tick retries.
-            eprintln!("waiting for daemon to publish pid (up to {}s)...", STARTUP_WAIT.as_secs());
-    if let Some(pid) = wait_for_running(&pid_path, STARTUP_WAIT) {
+            eprintln!(
+                "waiting for daemon to publish pid (up to {}s)...",
+                STARTUP_WAIT.as_secs()
+            );
+            if let Some(pid) = wait_for_running(&pid_path, STARTUP_WAIT) {
                 return Ok(BgOutcome::AlreadyRunning(pid));
             }
             return Err(Box::new(std::io::Error::other(format!(
@@ -158,7 +161,10 @@ pub fn run_bg_parent(
     // `Running` instead of spawning a duplicate. On timeout preserve the
     // old fire-and-forget semantics: report the spawn and let the next
     // probe retry (the file stays `Free`: stale text + unlocked).
-    eprintln!("waiting for daemon to publish pid (up to {}s)...", STARTUP_WAIT.as_secs());
+    eprintln!(
+        "waiting for daemon to publish pid (up to {}s)...",
+        STARTUP_WAIT.as_secs()
+    );
     if let Some(pid) = wait_for_running(&pid_path, STARTUP_WAIT) {
         if pid == spawned {
             return Ok(BgOutcome::Started(pid));
@@ -496,7 +502,10 @@ pub fn stop_daemon(
     if !is_alive_with_identity(pid) {
         return Ok(StopOutcome::AlreadyStopped);
     }
-    eprintln!("stopping daemon pid={pid}: SIGTERM (waiting up to {}s)", term_timeout.as_secs());
+    eprintln!(
+        "stopping daemon pid={pid}: SIGTERM (waiting up to {}s)",
+        term_timeout.as_secs()
+    );
     match send_signal(pid, libc::SIGTERM) {
         Ok(()) => {}
         Err(errno) if errno == libc::ESRCH => {
@@ -518,7 +527,10 @@ pub fn stop_daemon(
     if wait_for_stop(path, pid, term_timeout) {
         return Ok(StopOutcome::Stopped { pid, forced: false });
     }
-    eprintln!("daemon pid={pid} still alive after {}s, sending SIGKILL", term_timeout.as_secs());
+    eprintln!(
+        "daemon pid={pid} still alive after {}s, sending SIGKILL",
+        term_timeout.as_secs()
+    );
     // Still alive after the grace period: SIGKILL and a short final wait.
     match send_signal(pid, libc::SIGKILL) {
         Ok(()) => {}

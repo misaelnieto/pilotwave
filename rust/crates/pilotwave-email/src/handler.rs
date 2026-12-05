@@ -28,7 +28,7 @@ impl EmailHandler {
 impl WorkerSpec for EmailHandler {
     const QUEUE: &'static str = contract::QUEUE_EMAIL;
     const TASK_PATHS: &'static [&'static str] = &[TASK_EMAIL];
-    const HEARTBEAT_NAMESPACE: &'static str = "pilotwave_worker";
+    const HEARTBEAT_NAMESPACE: &'static str = "pilotwave.email";
 }
 
 impl TaskHandler for EmailHandler {

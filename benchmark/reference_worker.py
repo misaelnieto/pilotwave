@@ -70,7 +70,8 @@ def read_rss_kb() -> int | None:
 
 
 def send_message(
-    host: str, port: int, sender: str, to: str, subject: str, text: str, html: str
+    host: str, port: int, sender: str, to: str, subject: str, text: str, html: str,
+    user: str = '', password: str = '',
 ) -> None:
     msg = EmailMessage()
     msg['From'] = sender
@@ -82,6 +83,8 @@ def send_message(
     else:
         msg.set_content(html or text, subtype='html' if html else 'plain')
     with smtplib.SMTP(host, port, timeout=30) as smtp:
+        if user and password:
+            smtp.login(user, password)
         smtp.send_message(msg)
 
 
@@ -105,7 +108,7 @@ def run(args: argparse.Namespace) -> int:
     backend = env('PILOTWAVE_BACKEND_NAME', 'default')
     task_paths = [
         p.strip()
-        for p in env('PILOTWAVE_TASK_PATHS', 'pilotwave.tasks.mail_notification').split(',')
+        for p in env('PILOTWAVE_TASK_PATHS', 'pilotwave.tasks.email').split(',')
         if p.strip()
     ]
     smtp_host = env('EMAIL_HOST', 'localhost')
@@ -131,13 +134,19 @@ def run(args: argparse.Namespace) -> int:
             task_id, args_kwargs, _attempts = row
             try:
                 kwargs = json.loads(args_kwargs).get('kwargs', {})
-                to = kwargs.get('to', '')
                 subject = kwargs.get('subject', '')
-                text = kwargs.get('text_body') or ''
-                html = kwargs.get('html_body') or ''
+                message = kwargs.get('message', '')
+                from_email = kwargs.get('from_email') or sender
+                recipient_list = kwargs.get('recipient_list') or []
+                to = recipient_list[0] if recipient_list else ''
+                html = kwargs.get('html_message') or ''
+                text = message
                 if '@' not in to or not (text or html):
                     raise ValueError('bad payload')
-                send_message(smtp_host, smtp_port, sender, to, subject, text, html)
+                send_message(
+                    smtp_host, smtp_port, from_email, to, subject, text, html,
+                    env('EMAIL_HOST_USER'), env('EMAIL_HOST_PASSWORD'),
+                )
             except Exception as exc:  # noqa: BLE001 — baseline marks FAILED, keeps draining
                 cur.execute(
                     FAILED_SQL, ('pilotwave_worker.header_violation', str(exc)[:4096], task_id)

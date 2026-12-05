@@ -1,7 +1,7 @@
 # Pilotwave Configuration
 
-This is the complete reference for every setting `pilotwave-worker`
-reads. It is written for the person who installed the `pilotwave` wheel
+This is the complete reference for every setting the wave binaries
+(`pilotwave-email`, `pilotwave-image`, `pilotwave-html`) read. It is written for the person who installed the `pilotwave` wheel
 and wants to send mail: each entry tells you what to put, what happens
 if you leave it out, what happens if you get it wrong, and gives you
 text you can copy.
@@ -113,16 +113,34 @@ Django, so most installations leave all four untouched.
 
 | Variable | Required? | Default | What it does |
 | -------- | --------- | ------- | ------------ |
-| `PILOTWAVE_TASK_PATHS` | No | `pilotwave.tasks.mail_notification` | Comma-separated list of task types to drain. Empty: worker refuses to start. Change only to drain a legacy queue. |
+| `PILOTWAVE_TASK_PATHS` | No | `pilotwave.tasks.email` | Comma-separated list of task types to drain. Empty: worker refuses to start. |
 | `PILOTWAVE_QUEUE_NAME` | No | `pilotwave.email` | Queue to drain. Must match the queue Django enqueues to, or the worker sees an empty queue forever. |
-| `PILOTWAVE_BACKEND_NAME` | No | `default` | Task backend to drain. Must match the backend Django enqueues to. |
+| `PILOTWAVE_BACKEND_NAME` | No | `pilotwave` | Task backend to drain. Must match the backend Django enqueues to. |
 | `PILOTWAVE_ID` | No | `pilotwave-<process id>` | This worker's name, recorded on every task it claims and in log lines. |
+### Image wave: `pilotwave.image`, no SMTP
+
+A **separate** `pilotwave-image` instance processes existing image files;
+`pilotwave.email` and `email` are not modified. `pilotwave.tasks.image_*`
+enqueues on `pilotwave.image`. Add `pilotwave.image` to the dedicated `pilotwave` alias's
+`QUEUES`. Scope a second instance with
+`PILOTWAVE_QUEUE_NAME=pilotwave.image` +
+`PILOTWAVE_TASK_PATHS=pilotwave.tasks.image_thumbnail,...`. Claim and reaper
+filters apply to this queue; heartbeat key is wave-specific. No SMTP.
+
+| Variable | Required? | Default | What it does |
+| -------- | --------- | ------- | ------------ |
+| `PILOTWAVE_IMAGE_READ_ROOTS` | No | *(empty = deny all)* | Comma-separated absolute prefixes for source images. Fail-closed. |
+| `PILOTWAVE_IMAGE_WRITE_ROOTS` | No | *(empty = deny all)* | Comma-separated absolute prefixes for output images. Fail-closed. |
+
+`pilotwave-image` does not require SMTP configuration.
+
+
 ### Html wave: `pilotwave.html`, no SMTP
 
 A **separate** `pilotwave-html` instance renders HTML to PNG; `pilotwave.email`
 and `email` are not modified. `pilotwave.tasks.html`
-enqueues on `pilotwave.html`. Add `pilotwave.html` to your Django
-`TASKS` backend `QUEUES`. Scope a second instance with
+enqueues on `pilotwave.html`. Add `pilotwave.html` to the dedicated `pilotwave` alias's
+`QUEUES`. Scope a second instance with
 `PILOTWAVE_QUEUE_NAME=pilotwave.html` +
 `PILOTWAVE_TASK_PATHS=pilotwave.tasks.html`. Claim and reaper
 filters (`queue_name`, `task_path`, `backend_name`) apply to this queue;
@@ -291,7 +309,7 @@ them is described in the [deployment guide](03-DEPLOYMENT.md).
 
 | Variable | Required? | Default | What it does |
 | -------- | --------- | ------- | ------------ |
-| `PILOTWAVE_PID_FILE` | No | — | Absolute path where the worker writes its process id, e.g. `/run/pilotwave/pilotwave-worker.pid`. Used by the service supervisor to find and stop the worker. |
+| `PILOTWAVE_PID_FILE` | No | — | Absolute path where the worker writes its process id, e.g. `/run/pilotwave/pilotwave-email.pid`. Used by the service supervisor to find and stop the worker. |
 | `PILOTWAVE_LOG_FILE` | No | — | Absolute path the worker appends its logs to, e.g. `/var/log/pilotwave/worker.log`. |
 
 Both must be absolute paths when set; a relative path makes the worker
@@ -310,7 +328,7 @@ PILOTWAVE_DATABASE_URL=postgres://pilotwave_worker:CHANGEME@db.internal:5432/pil
 PILOTWAVE_DATABASE_URL_RO=postgres://pilotwave_reader:CHANGEME@db.internal:5432/pilotwave?sslmode=require
 PILOTWAVE_QUEUE_NAME=pilotwave.email
 PILOTWAVE_BACKEND_NAME=pilotwave
-PILOTWAVE_TASK_PATHS=pilotwave.tasks.mail_notification
+PILOTWAVE_TASK_PATHS=pilotwave.tasks.email
 PILOTWAVE_ID=web-1
 PILOTWAVE_POLL_MIN_MS=1500
 PILOTWAVE_POLL_MAX_MS=5000
@@ -324,7 +342,7 @@ EMAIL_USE_TLS=true
 EMAIL_HOST_USER=your-user@example.com
 EMAIL_HOST_PASSWORD=your-password
 DEFAULT_FROM_EMAIL="App <noreply@example.com>"
-PILOTWAVE_PID_FILE=/run/pilotwave/pilotwave-worker.pid
+PILOTWAVE_PID_FILE=/run/pilotwave/pilotwave-email.pid
 PILOTWAVE_LOG_FILE=/var/log/pilotwave/worker.log
 ```
 
@@ -343,4 +361,4 @@ PILOTWAVE_LOG_FILE=/var/log/pilotwave/worker.log
 - One-shot commands (`status`, `list`, `inspect`, `stop`) suppress `INFO`
   unless `--verbose`; `status` prints a warning count instead of the full
   text (use `--verbose` to see them).
-- `status --plain` keeps the legacy ASCII table for scripts/tests.
+- `status --plain` keeps the plain ASCII table for scripts/tests.

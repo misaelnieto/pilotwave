@@ -33,7 +33,7 @@ The canonical, most up-to-date table is
    duplicate incident.
 6. **P-5 decided: Python fallback eliminated.** No Python
    sender ships; the `email` queue is drained only by
-   `pilotwave-worker`.
+   `pilotwave-email`.
 
 | ID  | Question | Proposal | Rationale | Status |
 | --- | -------- | -------- | --------- | ------ |
@@ -41,7 +41,7 @@ The canonical, most up-to-date table is
 | P-2 | Heartbeat as Django model/Rust write, or plain SQL table? | Django model in v1 for admin + schema test; Rust write is the explicit exception. | Keeps admin visibility and a schema test; the split is explicit: DDL lives in Django, the worker only writes. | decided |
 | P-3 | Attachment roots default. | Require explicit `PILOTWAVE_ATTACHMENT_ROOTS` always -- no `MEDIA_ROOT` fallback, not even in dev; fail closed when empty/missing. Wiring roots is the Developer/Integrator's responsibility (install docs). | A silent default would grant implicit filesystem access; fail-closed keeps the read boundary explicit. | decided |
 | P-4 | At-least-once vs. worker-side dedupe table. | Keep at-least-once with no worker-side dedupe table; producers deduplicate in their own domain if repeats are harmful. Reopen only on a real duplicate incident. | A dedupe table adds a second write on the hot path plus a retention/GC burden, and still would not cover crash-after-send. | decided |
-| P-5 | Ship the Python fallback task here or in the host project? | Eliminated -- no Python fallback ships; the `email` queue is drained only by `pilotwave-worker`. | Two senders would drift apart; a single drainer keeps one behavior to test. | decided |
+| P-5 | Ship the Python fallback task here or in the host project? | Eliminated -- no Python fallback ships; the `email` queue is drained only by `pilotwave-email`. | Two senders would drift apart; a single drainer keeps one behavior to test. | decided |
 | P-6 | **Payload version gate.** Dropped: no `schema` check. Any `schema` key is ignored; old rows carrying one keep draining. | Dropped for simplicity (less features): single task, single team shipping both sides. Revisit only with a real v2 payload. | A version gate adds mechanism with no second payload version to gate. | dropped |
 
 ## Historical review note (adversarial; all items decided)
@@ -58,7 +58,7 @@ blocks the worker.
 Rule since 2026-11-21: traceback exactly 4096 bytes; `smtp_transient`
 only in `metadata.last_error_code`; zombie reaper every `drain_once` (5 min
 window + `pilotwave-%` filter; no other claimer in v1 -- only
-`pilotwave-worker` drains the queue, P-5 decided).
+`pilotwave-email` drains the queue, P-5 decided).
 
 ## Note on P-6 (dropped: no version gate)
 

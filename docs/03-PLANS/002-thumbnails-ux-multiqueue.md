@@ -22,8 +22,8 @@ small, specialized Rust binaries that share one core library:
 Rust code moves from the legacy single crate `rust/` into the Cargo
 workspace `rust/` (`pilotwave` library + one binary per wave). Python keeps the
 flat, typed task API, the dedicated `PilotwaveBackend`, structural validation,
-and Django system checks. The legacy `pilotwave-worker` binary is deprecated
-and removed once the wave binaries are verified.
+and Django system checks. The legacy single-binary worker is removed in
+favour of the wave binaries.
 
 This plan supersedes the previous single-binary, multi-queue thumbnails plan.
 Breaking changes are acceptable in 0.5.0 (ADR-005).
@@ -45,8 +45,7 @@ Already implemented and green:
     `pilotwave.html`; task paths from §2.3; backend alias `pilotwave`; heartbeat
     keys per wave; image and html payload rules; remove MJML; rename thumbnail
     route to html wave (HTML only).
-  - Replace `contracts/payloads/thumbnail-v1.json` with `html-v1.json` (HTML only)
-    and add image task payload examples (`image-*.json`).
+  - Task payload examples live under `contracts/tasks/` (HTML and image).
   - Update `python/pilotwave/validation.py` docstrings/comments only if needed;
     keep Rust/Python rule parity (R2).
   - Update `docs/07-USER-GUIDE/` and `docs/01-ARCHITECTURE/` to the new binary
@@ -92,11 +91,10 @@ Already implemented and green:
     is an external process.
   - Port the thumbnail/html rendering logic; remove `mrml`, `RenderSource::Mjml`,
     `MJML_to_html`, `FAILURE_THUMBNAIL_MJML`; a present `MJML` field becomes
-    `thumbnail_schema_error` ("send compiled html") for one release of compat,
+    `html_schema_error` ("send compiled html") for one release of compat,
     then drop.
   - Rename constants/tasks to html wave: `QUEUE_HTML`, `TASK_HTML`,
-    `FAILURE_HTML_*` (or keep `thumbnail_*` codes? ADR uses html; keep old codes
-    only as deprecated aliases if needed; prefer new `html_*` codes in 0.5.0).
+    `FAILURE_HTML_*` (prefer `html_*` codes; no deprecated aliases).
   - Implement Obscura isolation policy (R8): resolve/validate binary, scrubbed
     child env (no DSNs/SMTP/unrelated config), `OBSCURA_ALLOW_PRIVATE_NETWORK`/
     `OBSCURA_PROXY` off by default, no task-controlled flags, process-group

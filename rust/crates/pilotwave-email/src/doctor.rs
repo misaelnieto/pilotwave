@@ -15,7 +15,12 @@ pub fn run(env: &pilotwave::config::Env) -> Result<(), String> {
         DoctorCheck::ok("configuration", "loaded from environment"),
         DoctorCheck::ok(
             "smtp endpoint",
-            format!("{}:{} ({})", cfg.smtp_host, cfg.smtp_port, smtp_auth_desc(&cfg)),
+            format!(
+                "{}:{} ({})",
+                cfg.smtp_host,
+                cfg.smtp_port,
+                smtp_auth_desc(&cfg)
+            ),
         ),
         DoctorCheck::ok("sender", cfg.from_email.clone()),
     ];
@@ -29,12 +34,18 @@ pub fn run(env: &pilotwave::config::Env) -> Result<(), String> {
         let mut all_exist = true;
         for root in &cfg.attachment_roots {
             if root.exists() {
-                checks.push(DoctorCheck::ok("attachment root", root.display().to_string()));
+                checks.push(DoctorCheck::ok(
+                    "attachment root",
+                    root.display().to_string(),
+                ));
             } else {
                 all_exist = false;
                 checks.push(DoctorCheck::fail(
                     "attachment root",
-                    format!("{} (create it or fix PILOTWAVE_ATTACHMENT_ROOTS)", root.display()),
+                    format!(
+                        "{} (create it or fix PILOTWAVE_ATTACHMENT_ROOTS)",
+                        root.display()
+                    ),
                 ));
             }
         }

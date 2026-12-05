@@ -202,6 +202,8 @@ pub enum ListCommand {
     /// Reuse the generic table (`id`, `task_path`, `priority`, `enqueued_at`);
     /// error detail is left to `inspect`.
     Failed(Pagination),
+    /// Orphaned (claimable READY) tasks across the known pilotwave queues.
+    Orphans(Pagination),
 }
 
 impl ListCommand {
@@ -212,6 +214,7 @@ impl ListCommand {
             ListCommand::Running(pagination) => ("RUNNING", pagination),
             ListCommand::Done(pagination) => ("SUCCESSFUL", pagination),
             ListCommand::Failed(pagination) => ("FAILED", pagination),
+            ListCommand::Orphans(pagination) => ("READY", pagination),
         }
     }
 
@@ -220,6 +223,9 @@ impl ListCommand {
     pub fn to_list_query(self) -> Result<ListQuery, String> {
         let (db_str, pagination) = self.status_and_pagination();
         pagination.validate()?;
+        if matches!(self, ListCommand::Orphans(_)) {
+            return Err("orphans is not a task state".to_owned());
+        }
         let status = match db_str {
             "READY" => TaskStatus::Ready,
             "RUNNING" => TaskStatus::Running,
@@ -588,15 +594,17 @@ pub fn render_heartbeat_status(age_secs: i64, last_seen: &str, metadata: &str) -
     let pid = num("pid")
         .map(|n| n.to_string())
         .unwrap_or_else(|| "n/a".to_owned());
+    let orphans = num("orphan_depth_seen")
+        .map(|n| n.to_string())
+        .unwrap_or_else(|| "n/a".to_owned());
     format!(
         "heartbeat: {fresh} last_seen={last_seen} ({age_secs}s ago) \
          tasks_processed={tasks} pid={pid} uptime={up} rss={rss} \
-         last_task={} last_error={}",
+         orphans={orphans} last_task={} last_error={}",
         text("last_task_id"),
         text("last_error_code"),
     )
 }
-
 
 /// Render the `status` daemon section with a colored bullet and bold label
 /// (rich markup). Used for human (non-`--plain`) output.
@@ -656,8 +664,11 @@ pub fn render_heartbeat_status_rich(age_secs: i64, last_seen: &str, metadata: &s
     let pid = num("pid")
         .map(|n| n.to_string())
         .unwrap_or_else(|| "n/a".to_owned());
+    let orphans = num("orphan_depth_seen")
+        .map(|n| n.to_string())
+        .unwrap_or_else(|| "n/a".to_owned());
     format!(
-        "{bullet} [bold]heartbeat[/]: {fresh} last_seen={last_seen} ({age_secs}s ago)          tasks_processed={tasks} pid={pid} uptime={up} rss={rss}          last_task={} last_error={}",
+        "{bullet} [bold]heartbeat[/]: {fresh} last_seen={last_seen} ({age_secs}s ago)          tasks_processed={tasks} pid={pid} uptime={up} rss={rss}          orphans={orphans} last_task={} last_error={}",
         text("last_task_id"),
         text("last_error_code"),
     )
@@ -1267,7 +1278,10 @@ mod tests {
         assert!(ampm == "AM" || ampm == "PM", "got {ts}");
         let clock_fields: Vec<&str> = clock.split(':').collect();
         assert_eq!(clock_fields.len(), 3, "got {ts}");
-        assert!(clock_fields[1].len() == 2 && clock_fields[2].len() == 2, "got {ts}");
+        assert!(
+            clock_fields[1].len() == 2 && clock_fields[2].len() == 2,
+            "got {ts}"
+        );
     }
 
     #[test]

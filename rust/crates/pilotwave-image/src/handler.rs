@@ -70,7 +70,7 @@ pub type ImageWorker = ImageHandler;
 impl WorkerSpec for ImageHandler {
     const QUEUE: &'static str = "pilotwave.image";
     const TASK_PATHS: &'static [&'static str] = IMAGE_TASK_PATHS;
-    const HEARTBEAT_NAMESPACE: &'static str = "pilotwave_worker:pilotwave.image";
+    const HEARTBEAT_NAMESPACE: &'static str = "pilotwave.image";
 }
 
 impl TaskHandler for ImageHandler {

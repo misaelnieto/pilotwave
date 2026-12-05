@@ -68,8 +68,8 @@ up:
   `just build` (done 2026-11-20: 60 Python + 75 Rust green, manylinux1
   x86_64 wheel with static musl binary). Note: the early `contract`/`check`
   subcommands never shipped (real CLI: status/run/list/inspect/stop/log);
-  verification = `pilotwave-worker --help` (exit 0) + `contract.rs` tests
-  reading `contracts/payloads/email-v1.json`.
+  verification = `pilotwave-email --help` (exit 0) + `contract.rs` tests
+  reading the inline email example in `contract.rs`.
 - [x] 8. Confirm the pending decisions (P-1 to P-6) -- all
   `decided` 2026-11-21 (P-4 at-least-once, dedupe deferred to roadmap R-0;
   P-5 fallback eliminated, Rust worker only).

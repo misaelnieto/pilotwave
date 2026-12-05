@@ -25,14 +25,32 @@ pub const STATUS_FAILED: &str = "FAILED";
 pub const RUN_AFTER_SENTINEL: &str = "9999-01-01T00:00:00Z";
 pub const HEARTBEAT_KEY: &str = "pilotwave_worker";
 
+/// Namespaced heartbeat key for a wave queue.
+///
+/// In 0.5.0 every wave uses its queue name as the heartbeat key
+/// (`pilotwave.email`, `pilotwave.image`, `pilotwave.html`); the legacy
+/// `pilotwave_worker` key is no longer written by the wave binaries.
+pub fn heartbeat_key(queue: &str) -> String {
+    match queue {
+        QUEUE_EMAIL => QUEUE_EMAIL.to_owned(),
+        QUEUE_IMAGE => QUEUE_IMAGE.to_owned(),
+        QUEUE_HTML => QUEUE_HTML.to_owned(),
+        _ => queue.to_owned(),
+    }
+}
+
 /// Email queue: `pilotwave.email`.
 pub const QUEUE_EMAIL: &str = "pilotwave.email";
 /// Image queue: `pilotwave.image`.
 pub const QUEUE_IMAGE: &str = "pilotwave.image";
+/// Html queue: `pilotwave.html`.
+pub const QUEUE_HTML: &str = "pilotwave.html";
 /// Default backend name.
 pub const BACKEND_DEFAULT: &str = "pilotwave";
 /// Email task path: `pilotwave.tasks.email`.
 pub const TASK_EMAIL: &str = "pilotwave.tasks.email";
+/// Html task path: `pilotwave.tasks.html`.
+pub const TASK_HTML: &str = "pilotwave.tasks.html";
 /// Image task paths (image worker).
 pub const TASK_IMAGE_THUMBNAIL: &str = "pilotwave.tasks.image_thumbnail";
 pub const TASK_IMAGE_RESIZE: &str = "pilotwave.tasks.image_resize";
@@ -233,9 +251,30 @@ fn parse_attachments(kwargs: &Value) -> Result<(Vec<String>, Vec<u64>), Contract
 mod tests {
     use super::*;
 
-    const EXAMPLE: &str = include_str!("../../../../contracts/payloads/email-v1.json");
-    const EXAMPLE_ATTACHMENTS: &str =
-        include_str!("../../../../contracts/payloads/email-v1-attachments.json");
+    const EXAMPLE: &str = r#"{
+  "args": [],
+  "kwargs": {
+    "reference": "26f0c9ba-1c4e-4f2a-9d8b-9a0f5e2b7c11",
+    "to": "team@example.com",
+    "subject": "Nuevo formulario: Contacto",
+    "text_body": "Nombre: Ada\nEmail: ada@example.com\nMensaje: Hola",
+    "html_body": "<p>Nombre: Ada</p>\n<p>Email: ada@example.com</p>"
+  }
+}"#;
+    const EXAMPLE_ATTACHMENTS: &str = r#"{
+  "args": [],
+  "kwargs": {
+    "reference": "f6a1d3c8-7b2e-4a90-8f31-0c5d2e9b4a77",
+    "to": "team@example.com",
+    "subject": "Formulario con adjuntos",
+    "text_body": "El formulario incluye dos ficheros.",
+    "attachment_paths": [
+      "/srv/pilotwave/media/form_attachments/3f2a.../evidence.pdf",
+      "/srv/pilotwave/media/form_attachments/3f2a.../photo.jpg"
+    ],
+    "attachment_sizes": [123456, 65432]
+  }
+}"#;
 
     #[test]
     fn contract_examples_parse() {

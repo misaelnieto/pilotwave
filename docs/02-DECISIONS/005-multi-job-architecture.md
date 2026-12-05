@@ -94,7 +94,7 @@ On Pilotwave 0.4.x the email task body was written as:
 
 ```python
 @task(...)
-def mail_notification(**kwargs):
+def email(**kwargs):
     return kwargs.get('reference')
 ```
 
@@ -284,7 +284,9 @@ Read-only commands must not require wave runtime configuration. For example,
 
 The `pilotwave-email` worker processes emails. We already have the code for this and it will be reused, but the configuration and setup will change:
 
-- The `pilotwave-worker` binary will be deprecated in favour of `pilotwave-email` with similar usage patterns.
+- The legacy single-binary worker is removed; use the wave binaries
+  (`pilotwave-email`, `pilotwave-image`, `pilotwave-html`) with similar
+  usage patterns.
 - The Task Path will not be configurable as this is an important distinction to know how to distinguish between a mail task from another.
 
 The Python task signature is as follows (mimics Django's `send_mail`, but only allows keyword-only parameters):

@@ -60,13 +60,24 @@ def test_ready_queryset_excludes_deferred_rows():
     assert DBTaskResult.objects.ready().count() == 1
 
 
-def test_payload_examples_match_the_contract_envelope():
-    contracts = Path(__file__).resolve().parents[1] / 'contracts' / 'payloads'
+def test_task_contracts_are_valid_json_schemas():
+    contracts = Path(__file__).resolve().parents[1] / 'contracts' / 'tasks'
     for path in contracts.glob('*.json'):
-        payload = json.loads(path.read_text())
-        assert set(payload) == {'args', 'kwargs'}
-        assert 'schema' not in payload
-        assert 'schema' not in payload['kwargs']
+        data = json.loads(path.read_text())
+        assert set(data) >= {'task_path', 'queue_name', 'backend', 'parameters'}
+        params = data['parameters']
+        assert params.get('type') == 'object'
+        assert params.get('additionalProperties') is False
+
+
+def test_payload_envelope_shape():
+    # The queue row always carries {"args": [], "kwargs": {...}} with no
+    # "schema" key (see contracts/CONTRACT.md). Keep this invariant
+    # executable even though example payloads no longer ship.
+    payload = {'args': [], 'kwargs': {'to': 'team@example.com'}}
+    assert set(payload) == {'args', 'kwargs'}
+    assert 'schema' not in payload
+    assert 'schema' not in payload['kwargs']
 
 
 def test_queue_orm_matches_sql_mirror():

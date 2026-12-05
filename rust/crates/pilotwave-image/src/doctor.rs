@@ -26,7 +26,10 @@ pub fn run(env: &Env) -> Result<(), pilotwave::CoreError> {
             all_exist = false;
             checks.push(DoctorCheck::fail(
                 "image root",
-                format!("{} (create it or fix PILOTWAVE_IMAGE_*_ROOTS)", root.display()),
+                format!(
+                    "{} (create it or fix PILOTWAVE_IMAGE_*_ROOTS)",
+                    root.display()
+                ),
             ));
         }
     }

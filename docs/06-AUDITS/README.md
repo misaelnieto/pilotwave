@@ -4,7 +4,7 @@ Security audits against the executable contract in
 [`contracts/`](../../contracts/). Each audit is point-in-time: it names
 the commit/skeleton reviewed, the OWASP version used, verdicts per
 category with file evidence, and follow-up debt (R-IDs) tracked in
-[roadmap](../04-ROADMAP/README.md).
+[roadmap](../01-ARCHITECTURE/roadmap.md).
 
 | ID | Date | Scope | Baseline |
 |----|------|-------|----------|

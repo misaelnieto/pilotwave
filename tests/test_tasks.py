@@ -153,12 +153,3 @@ def test_using_run_after_defers_row():
     assert DBTaskResult.objects.ready().count() == 0
     DBTaskResult.objects.update(run_after=TASK_RUN_AFTER_SENTINEL)
     assert DBTaskResult.objects.ready().count() == 1
-
-
-def test_contract_fixtures_are_kwargs_only():
-    contracts = Path(__file__).resolve().parents[1] / 'contracts' / 'payloads'
-    for path in contracts.glob('*.json'):
-        payload = json.loads(path.read_text())
-        assert set(payload) == {'args', 'kwargs'}
-        assert 'schema' not in payload
-        assert 'schema' not in payload['kwargs']

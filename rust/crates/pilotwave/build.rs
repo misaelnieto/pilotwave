@@ -31,7 +31,10 @@ fn main() {
         .unwrap_or_else(|_| manifest_dir.join("../../../contracts/tasks"));
 
     if !contracts_dir.is_dir() {
-        fail(&format!("contracts dir missing: {}", contracts_dir.display()));
+        fail(&format!(
+            "contracts dir missing: {}",
+            contracts_dir.display()
+        ));
     }
 
     let mut entries: Vec<PathBuf> = fs::read_dir(&contracts_dir)
@@ -43,7 +46,10 @@ fn main() {
     entries.sort();
 
     if entries.is_empty() {
-        fail(&format!("no *.json in contracts dir: {}", contracts_dir.display()));
+        fail(&format!(
+            "no *.json in contracts dir: {}",
+            contracts_dir.display()
+        ));
     }
 
     println!("cargo:rerun-if-changed={}", contracts_dir.display());
@@ -61,7 +67,8 @@ fn main() {
             .unwrap_or_else(|| fail("invalid filename"))
             .to_owned();
 
-        let raw = fs::read_to_string(path).unwrap_or_else(|e| fail(&format!("read {}: {e}", path.display())));
+        let raw = fs::read_to_string(path)
+            .unwrap_or_else(|e| fail(&format!("read {}: {e}", path.display())));
         let contract: Value = serde_json::from_str(&raw)
             .unwrap_or_else(|e| fail(&format!("parse {}: {e}", path.display())));
 
@@ -81,7 +88,10 @@ fn main() {
             .unwrap_or_else(|| fail(&format!("{} parameters must be object", path.display())));
 
         if params_obj.get("type").and_then(|v| v.as_str()) != Some("object") {
-            fail(&format!("{} parameters.type must be \"object\"", path.display()));
+            fail(&format!(
+                "{} parameters.type must be \"object\"",
+                path.display()
+            ));
         }
         if params_obj.get("additionalProperties") != Some(&Value::Bool(false)) {
             fail(&format!(
@@ -92,11 +102,7 @@ fn main() {
 
         // inject title if missing
         let mut parameters = parameters;
-        if !parameters
-            .as_object()
-            .unwrap()
-            .contains_key("title")
-        {
+        if !parameters.as_object().unwrap().contains_key("title") {
             let title = format!("{}Kwargs", pascal_case(&stem));
             parameters
                 .as_object_mut()
@@ -121,7 +127,10 @@ fn main() {
             .unwrap_or_else(|e| fail(&format!("{} parse generated: {e}", path.display())));
         let formatted = prettyplease::unparse(&file);
 
-        let module = format!("#[allow(clippy::derivable_impls)]\npub mod {} {{\n{}\n}}\n", stem, formatted);
+        let module = format!(
+            "#[allow(clippy::derivable_impls)]\npub mod {} {{\n{}\n}}\n",
+            stem, formatted
+        );
         modules.push(module);
 
         let variant = pascal_case(&stem);

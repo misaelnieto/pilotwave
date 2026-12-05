@@ -220,10 +220,7 @@ impl Config {
         let backend_name = env.optional("PILOTWAVE_BACKEND_NAME", crate::contract::BACKEND_DEFAULT);
 
         let task_paths = env
-            .optional(
-                "PILOTWAVE_TASK_PATHS",
-                crate::contract::TASK_EMAIL,
-            )
+            .optional("PILOTWAVE_TASK_PATHS", crate::contract::TASK_EMAIL)
             .split(',')
             .map(str::trim)
             .filter(|path| !path.is_empty())

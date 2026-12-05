@@ -2,7 +2,7 @@
 
 This guide takes you from an empty project to your first delivered email:
 you will install the `pilotwave` wheel, configure Django, enqueue one mail,
-and drain it with the bundled `pilotwave-worker` binary.
+and drain it with the bundled `pilotwave-email` binary.
 
 By the end you will have one task marked completed, know how to check the
 queue with `status`, and know where to look when something fails.
@@ -21,7 +21,7 @@ Pilotwave to it, not start one from scratch.
 > as a quickstart reference for wiring Postgres and Mailcrab together.
 
 > [!WARNING]
-> The `pilotwave-worker` binary is currently only built for Linux (musl)
+> The `pilotwave-email` binary is currently only built for Linux (musl)
 > and should run on most Linux distros. macOS and Windows builds are not
 > shipped yet.
 
@@ -40,16 +40,17 @@ pip install pilotwave
 ```
 
 The `pilotwave` wheel ships a small Django app and the statically compiled
-`pilotwave-worker` binary — no Rust toolchain needed. Verify it with:
+wave binaries (`pilotwave-email`, `pilotwave-image`, `pilotwave-html`) — no
+Rust toolchain needed. Verify the email worker with:
 
 ```bash
-pilotwave-worker --help
+pilotwave-email --help
 ```
 
 With `uv` the binary lives in your virtualenv, so you can reach it three
-ways: `pilotwave-worker` directly when the venv is activated,
-`.venv/bin/pilotwave-worker` (assuming the venv is in `.venv`), or
-`uv run pilotwave-worker`.
+ways: `pilotwave-email` directly when the venv is activated,
+`.venv/bin/pilotwave-email` (assuming the venv is in `.venv`), or
+`uv run pilotwave-email`.
 
 ## Configure Django
 
@@ -80,16 +81,21 @@ Pilotwave only needs its `pilotwave.email` queue on the database backend:
 TASKS = {
     "default": {
         "BACKEND": "django_tasks_db.DatabaseBackend",
-        "QUEUES": ["default", "pilotwave.email"],
-    }
+        "QUEUES": ["default"],
+    },
+    "pilotwave": {
+        "BACKEND": "pilotwave.backends.PilotwaveBackend",
+        "QUEUES": ["pilotwave.email", "pilotwave.image", "pilotwave.html"],
+    },
 }
 ```
 
 > [!NOTE]
 > Already running `django-tasks` with another backend? Keep your existing
-> `default` backend and queues untouched — just make sure `pilotwave.email`
-> resolves to a `django_tasks_db` backend (a second `TASKS` entry or a
-> router), so the worker finds its rows where it expects them.
+> `default` backend and queues untouched — add the dedicated `pilotwave`
+> alias above (or route the canonical `pilotwave.*` queues to a
+> `PilotwaveBackend`) so the workers find their rows where they expect
+> them.
 
 ### 3. Enqueue emails from Django
 
@@ -99,25 +105,26 @@ Let's write a small view that sends emails for a given order_id using the `pilot
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
 
-from pilotwave.tasks import mail_notification
+from pilotwave.tasks import email
 
 def ship_order(request, order_id):
     order = get_object_or_404(Order, pk=order_id)
-    mail_notification.enqueue(
-        to=order.customer_email,
+    email.enqueue(
         subject="Your order shipped",
-        text_body="Hi, your order is on its way.",
+        message="Hi, your order is on its way.",
+        from_email="noreply@example.com",
+        recipient_list=[order.customer_email],
     )
     return HttpResponse("Shipping email queued.")
 ```
 
-Pilotwave ships a predefined task, `pilotwave.tasks.mail_notification`
+Pilotwave ships a predefined task, `pilotwave.tasks.email`
 (`@task(queue_name="pilotwave.email")`) saving you the work of writing one yourself.
 
 Without a queue, the view itself would need to talk directly to the SMTP server: the user waits
 while the mail is sent, and a slow server or a retry blocks the response.
 With `django-tasks` + Pilotwave the view only inserts one row into Postgres
-and returns immediately — a separate process, `pilotwave-worker`, picks up
+and returns immediately — a separate process, `pilotwave-email`, picks up
 the row later and takes care of sending and retrying:
 
 ```mermaid
@@ -125,7 +132,7 @@ sequenceDiagram
     participant Browser
     participant View as Django view
     participant PG as Postgres
-    participant Worker as pilotwave-worker
+    participant Worker as pilotwave-email
     participant SMTP as Mail server
     Browser->>View: POST /orders/42/ship
     View->>PG: INSERT task row (pilotwave.email)
@@ -175,7 +182,7 @@ What each line means:
 2. Check the queue:
 
 ```bash
-pilotwave-worker status
+pilotwave-email status
 ```
 
 You should see one task available (the `daemon` and `heartbeat` lines are
@@ -194,13 +201,13 @@ covered in [03-DEPLOYMENT.md](03-DEPLOYMENT.md)):
 3. Drain it with a single run:
 
 ```bash
-pilotwave-worker run
+pilotwave-email run
 ```
 
 4. Check the queue again — the task is now completed:
 
 ```bash
-pilotwave-worker status
+pilotwave-email status
 
 +------------+-------+
 | state      | total |

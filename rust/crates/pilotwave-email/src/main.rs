@@ -34,12 +34,18 @@ async fn run() -> worker::Result<ExitCode> {
     let cli = Cli::parse();
     logging::set_verbose(cli.verbose);
     logging::set_quiet(cli.quiet);
-    let one_shot = !matches!(&cli.command, pilotwave::cli::Command::Run(args) if args.fg || args.bg_child);
+    let one_shot =
+        !matches!(&cli.command, pilotwave::cli::Command::Run(args) if args.fg || args.bg_child);
     logging::set_one_shot(one_shot);
-    let is_loop_cmd = matches!(&cli.command, pilotwave::cli::Command::Run(args) if args.fg || args.bg_child);
+    let is_loop_cmd =
+        matches!(&cli.command, pilotwave::cli::Command::Run(args) if args.fg || args.bg_child);
     let mute_warnings = !cli.verbose;
     let is_alive_cmd = matches!(cli.command, pilotwave::cli::Command::IsAlive(_));
-    if is_alive_cmd { logging::set_mute_warnings(true); } else { logging::set_mute_warnings(mute_warnings); }
+    if is_alive_cmd {
+        logging::set_mute_warnings(true);
+    } else {
+        logging::set_mute_warnings(mute_warnings);
+    }
 
     // `log` never touches the DB.
     if let pilotwave::cli::Command::Log(args) = &cli.command {
@@ -61,7 +67,9 @@ async fn run() -> worker::Result<ExitCode> {
         })?;
         if mute_warnings && !cli.quiet {
             let n = logging::warning_count();
-            if n > 0 { logging::print_warning_summary(n); }
+            if n > 0 {
+                logging::print_warning_summary(n);
+            }
         }
         if let Err(err) = pilotwave::log::run_log(&config, args).await {
             return Ok(ExitCode::from(1));
@@ -130,7 +138,7 @@ async fn run() -> worker::Result<ExitCode> {
             pool,
             scope,
             "pilotwave-email".to_owned(),
-            "pilotwave_worker".to_owned(),
+            "pilotwave.email".to_owned(),
         );
         let code = Worker::<EmailHandler>::probe_is_alive(
             &store,
@@ -165,7 +173,9 @@ async fn run() -> worker::Result<ExitCode> {
     if matches!(&cli.command, pilotwave::cli::Command::Run(args) if args.bg && !args.bg_child) {
         if mute_warnings && !cli.quiet {
             let n = logging::warning_count();
-            if n > 0 { logging::print_warning_summary(n); }
+            if n > 0 {
+                logging::print_warning_summary(n);
+            }
         }
         eprintln!("starting daemon...");
         return match daemon::run_bg_parent(&config, cli.verbose, cli.env.as_deref()) {
@@ -189,7 +199,9 @@ async fn run() -> worker::Result<ExitCode> {
     if matches!(cli.command, pilotwave::cli::Command::Stop) {
         if mute_warnings && !cli.quiet {
             let n = logging::warning_count();
-            if n > 0 { logging::print_warning_summary(n); }
+            if n > 0 {
+                logging::print_warning_summary(n);
+            }
         }
         if let Some(pid_path) = config.pid_file.as_ref()
             && let daemon::LockState::Running(pid) = daemon::check(pid_path)
@@ -217,7 +229,9 @@ async fn run() -> worker::Result<ExitCode> {
     if is_loop {
         if mute_warnings && !cli.quiet {
             let n = logging::warning_count();
-            if n > 0 { logging::print_warning_summary(n); }
+            if n > 0 {
+                logging::print_warning_summary(n);
+            }
         }
         let is_bg_child =
             matches!(&cli.command, pilotwave::cli::Command::Run(args) if args.bg_child);
@@ -255,7 +269,7 @@ async fn run() -> worker::Result<ExitCode> {
     let handler = EmailHandler::new(config.clone());
     let worker = Worker::new(
         config,
-        db::PostgresTaskStore::new(pool, scope, worker_id, "pilotwave_worker".to_owned()),
+        db::PostgresTaskStore::new(pool, scope, worker_id, "pilotwave.email".to_owned()),
         handler,
     );
 
@@ -266,13 +280,16 @@ async fn run() -> worker::Result<ExitCode> {
         pilotwave::cli::Command::Inspect(args) => {
             worker.run_inspect(&args.id, args.show_pii).await?;
         }
-        pilotwave::cli::Command::List(args) => {
-            let query = args
-                .command
-                .to_list_query()
-                .map_err(worker::invalid_input)?;
-            worker.run_list(&query).await?;
-        }
+        pilotwave::cli::Command::List(args) => match args.command {
+            pilotwave::cli::ListCommand::Orphans(pagination) => {
+                pagination.validate().map_err(worker::invalid_input)?;
+                worker.run_list_orphans(&pagination).await?;
+            }
+            other => {
+                let query = other.to_list_query().map_err(worker::invalid_input)?;
+                worker.run_list(&query).await?;
+            }
+        },
         pilotwave::cli::Command::Run(args) => {
             worker.run_once(args.id.as_deref()).await?;
         }
