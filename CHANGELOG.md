@@ -19,7 +19,7 @@
 - Python producers `pilotwave.tasks.html` and `pilotwave.tasks.image_*`
   (+ tests).
 - Claim/reaper scope (`queue_name`, `task_path`, `backend_name`) applies per
-  wave; reaper + claim verified not to cross queues; heartbeat keys intact;
+  wave; reaper + claim verified not to cross queues; heartbeat keys are per-wave (no legacy pilotwave_worker key);
   `queue_depth_seen` in-scope.
 - Contract: `contracts/CONTRACT.md`, per-task payload fixtures under
   `contracts/tasks/`.

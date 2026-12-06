@@ -1,7 +1,7 @@
 ---
 title: 0.5.0 multi-wave architecture (email, image, html)
 type: plan
-status: in progress
+status: done
 date: 2026-12-01
 ---
 
@@ -53,8 +53,7 @@ Already implemented and green:
 
 - Python: `pilotwave.tasks` (email/html/image_*), `pilotwave.backends.PilotwaveBackend`,
   `pilotwave.validation`, `pilotwave.checks`, `pilotwave.apps` (69 tests).
-- Rust legacy: `rust/` drains email and renders HTML/MJML to PNG via Obscura
-  (121 tests). Workspace `rust/` is a skeleton only.
+- Rust workspace: `pilotwave` core plus `pilotwave-email`, `pilotwave-image`, `pilotwave-html` binaries.
 - Contract/docs alignment is in progress (see step 1).
 
 ## Steps

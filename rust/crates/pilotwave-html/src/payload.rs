@@ -37,7 +37,10 @@ pub struct PayloadError {
 impl HtmlTask {
     /// Parse a raw `args_kwargs` JSON string.
     pub fn parse(args_kwargs: &str) -> Result<Self, PayloadError> {
-        const MAX_HTML_SOURCE_BYTES: usize = 1024 * 1024;
+        let max_html_source_bytes = std::env::var("PILOTWAVE_HTML_MAX_HTML_BYTES")
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok())
+            .unwrap_or(1024 * 1024);
         let schema = |detail: String| PayloadError {
             code: "pilotwave_html.schema_error",
             detail,
@@ -90,7 +93,7 @@ impl HtmlTask {
         if html.is_empty() {
             return Err(schema("empty html source".into()));
         }
-        if html.len() > MAX_HTML_SOURCE_BYTES {
+        if html.len() > max_html_source_bytes {
             return Err(schema("html source too large".into()));
         }
 

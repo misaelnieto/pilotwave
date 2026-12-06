@@ -26,7 +26,7 @@ use std::path::PathBuf;
 
 use crate::db::models::{InspectedTask, ListQuery, ListedTask, QueueStatus, TaskStatus};
 
-/// Sidecar draining the `email` queue of `django-tasks-db`.
+/// Shared CLI for all Pilotwave wave binaries.
 #[derive(Debug, Parser)]
 #[command(version, arg_required_else_help = true)]
 pub struct Cli {

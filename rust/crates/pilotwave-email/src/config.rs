@@ -16,6 +16,20 @@ pub struct EmailConfig {
     pub attachment_roots: Vec<PathBuf>,
 }
 
+impl Default for EmailConfig {
+    fn default() -> Self {
+        Self {
+            smtp_host: String::new(),
+            smtp_port: 587,
+            smtp_use_tls: true,
+            smtp_username: None,
+            smtp_password: None,
+            from_email: String::new(),
+            attachment_roots: Vec::new(),
+        }
+    }
+}
+
 impl std::fmt::Debug for EmailConfig {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("EmailConfig")
@@ -55,11 +69,11 @@ impl EmailConfig {
         let smtp_use_tls = env.boolean("EMAIL_USE_TLS", true)?;
         if !smtp_use_tls {
             if !env.boolean("PILOTWAVE_ALLOW_PLAINTEXT_SMTP", false)? {
-                return Err("EMAIL_USE_TLS=false sends SMTP credentials in cleartext;                  set PILOTWAVE_ALLOW_PLAINTEXT_SMTP=true to acknowledge                  (dev-only, never in production)"
+                return Err("EMAIL_USE_TLS=false sends SMTP credentials in cleartext; set PILOTWAVE_ALLOW_PLAINTEXT_SMTP=true to acknowledge (dev-only, never in production)"
                     .into());
             }
             pilotwave::logging::warn(
-                "pilotwave-email: EMAIL_USE_TLS=false with                  PILOTWAVE_ALLOW_PLAINTEXT_SMTP=true; SMTP credentials travel                  in cleartext (dev-only, never in production).",
+                "pilotwave-email: EMAIL_USE_TLS=false with PILOTWAVE_ALLOW_PLAINTEXT_SMTP=true; SMTP credentials travel in cleartext (dev-only, never in production).",
             );
         }
         let smtp_username = env
@@ -74,29 +88,29 @@ impl EmailConfig {
             (Some(_), Some(_)) => {}
             (Some(_), None) | (None, Some(_)) => {
                 return Err(
-                    "EMAIL_HOST_USER and EMAIL_HOST_PASSWORD must both be set or both                     be absent (got only one)"
+                    "EMAIL_HOST_USER and EMAIL_HOST_PASSWORD must both be set or both be absent (got only one)"
                         .into(),
                 );
             }
             (None, None) => {
                 if !smtp_host_is_loopback(&smtp_host) {
                     return Err(
-                        "SMTP without credentials is only allowed against a loopback host                         (localhost/127.*/::1) with EMAIL_USE_TLS=false,                         PILOTWAVE_ALLOW_PLAINTEXT_SMTP=true and                         PILOTWAVE_ALLOW_ANONYMOUS_SMTP=true"
+                        "SMTP without credentials is only allowed against a loopback host (localhost/127.*/::1) with EMAIL_USE_TLS=false, PILOTWAVE_ALLOW_PLAINTEXT_SMTP=true and PILOTWAVE_ALLOW_ANONYMOUS_SMTP=true"
                             .into(),
                     );
                 }
                 if smtp_use_tls {
                     return Err(
-                        "SMTP without credentials requires EMAIL_USE_TLS=false with                         PILOTWAVE_ALLOW_PLAINTEXT_SMTP=true and                         PILOTWAVE_ALLOW_ANONYMOUS_SMTP=true (dev/loopback only)"
+                        "SMTP without credentials requires EMAIL_USE_TLS=false with PILOTWAVE_ALLOW_PLAINTEXT_SMTP=true and PILOTWAVE_ALLOW_ANONYMOUS_SMTP=true (dev/loopback only)"
                             .into(),
                     );
                 }
                 if !env.boolean("PILOTWAVE_ALLOW_ANONYMOUS_SMTP", false)? {
-                    return Err("SMTP without credentials requires                         PILOTWAVE_ALLOW_ANONYMOUS_SMTP=true (dev/loopback only,                         with EMAIL_USE_TLS=false and PILOTWAVE_ALLOW_PLAINTEXT_SMTP=true)"
+                    return Err("SMTP without credentials requires PILOTWAVE_ALLOW_ANONYMOUS_SMTP=true (dev/loopback only, with EMAIL_USE_TLS=false and PILOTWAVE_ALLOW_PLAINTEXT_SMTP=true)"
                         .into());
                 }
                 pilotwave::logging::warn(&format!(
-                    "pilotwave-email: SMTP without AUTH against {smtp_host}                      (PILOTWAVE_ALLOW_ANONYMOUS_SMTP=true, dev/loopback only)."
+                    "pilotwave-email: SMTP without AUTH against {smtp_host} (PILOTWAVE_ALLOW_ANONYMOUS_SMTP=true, dev/loopback only)."
                 ));
             }
         }
@@ -388,7 +402,7 @@ mod tests {
             .map(|(k, v)| (k.to_owned(), v.to_owned()))
             .collect();
         values.extend(loopback_sin_auth(&[
-            ("EMAIL_HOST_USER", "   "),
+            ("EMAIL_HOST_USER", " "),
             ("EMAIL_HOST_PASSWORD", "\t "),
         ]));
         let cfg = EmailConfig::from_env(&Env {
@@ -399,11 +413,8 @@ mod tests {
         assert_eq!(cfg.smtp_username, None);
 
         assert!(
-            config_sin_auth(&[
-                ("EMAIL_HOST_USER", "   "),
-                ("EMAIL_HOST_PASSWORD", "secreta"),
-            ])
-            .is_err()
+            config_sin_auth(&[("EMAIL_HOST_USER", " "), ("EMAIL_HOST_PASSWORD", "secreta"),])
+                .is_err()
         );
     }
 
@@ -411,7 +422,7 @@ mod tests {
     fn smtp_host_loopback_acepta_variantes() {
         assert!(smtp_host_is_loopback("localhost"));
         assert!(smtp_host_is_loopback("LOCALHOST"));
-        assert!(smtp_host_is_loopback("  localhost  "));
+        assert!(smtp_host_is_loopback(" localhost "));
         assert!(smtp_host_is_loopback("127.0.0.1"));
         assert!(smtp_host_is_loopback("127.1.2.3"));
         assert!(smtp_host_is_loopback("::1"));
@@ -454,7 +465,7 @@ mod tests {
             .filter(|(k, _)| *k != "EMAIL_HOST_USER" && *k != "EMAIL_HOST_PASSWORD")
             .map(|(k, v)| (k.to_owned(), v.to_owned()))
             .collect();
-        values.extend(loopback_sin_auth(&[("EMAIL_HOST", "  localhost  ")]));
+        values.extend(loopback_sin_auth(&[("EMAIL_HOST", " localhost ")]));
         let cfg = EmailConfig::from_env(&Env {
             values,
             read_process_env: false,
@@ -462,6 +473,6 @@ mod tests {
         .unwrap();
         assert_eq!(cfg.smtp_host, "localhost");
 
-        assert!(config_sin_auth(&[("EMAIL_HOST", "   ")]).is_err());
+        assert!(config_sin_auth(&[("EMAIL_HOST", " ")]).is_err());
     }
 }

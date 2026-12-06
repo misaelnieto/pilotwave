@@ -1,6 +1,6 @@
 //! On-disk attachment policy (ported from the legacy crate (src/attachments.rs)).
 //!
-//! `core::contract::parse_args_kwargs` already validated the *declared* shape
+//! `EmailPayload::parse` already validated the *declared* shape
 //! and sizes; here the *real* values are validated before opening each file.
 
 use std::io::Read;

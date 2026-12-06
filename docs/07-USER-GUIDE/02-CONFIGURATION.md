@@ -131,6 +131,7 @@ filters apply to this queue; heartbeat key is wave-specific. No SMTP.
 | -------- | --------- | ------- | ------------ |
 | `PILOTWAVE_IMAGE_READ_ROOTS` | No | *(empty = deny all)* | Comma-separated absolute prefixes for source images. Fail-closed. |
 | `PILOTWAVE_IMAGE_WRITE_ROOTS` | No | *(empty = deny all)* | Comma-separated absolute prefixes for output images. Fail-closed. |
+| `PILOTWAVE_IMAGE_CONCURRENCY` | No | `4` | Process-local concurrency limit for image tasks. |
 
 `pilotwave-image` does not require SMTP configuration.
 
@@ -179,6 +180,7 @@ All five are optional; the defaults suit most installations.
 | `PILOTWAVE_TASK_TIMEOUT_SECS` | `30` | Longest time allowed for a single send attempt, in seconds. |
 | `PILOTWAVE_MAX_ATTEMPTS` | `5` | How many times one mail is attempted before giving up. Minimum `1`. |
 | `PILOTWAVE_RECYCLE_N` | `5000` | Worker restarts itself after this many tasks so a supervisor starts a fresh copy. |
+| `PILOTWAVE_REAPER_TIMEOUT_SECS` | `300` | Reaper window: RUNNING rows older than this are requeued. |
 
 In plain terms:
 

@@ -1,6 +1,7 @@
 //! Email task handler (ported).
 
 use crate::config::EmailConfig;
+use crate::payload::{EmailPayload, PayloadError};
 use pilotwave::ClaimedTask;
 use pilotwave::config::DbConfig;
 use pilotwave::contract;
@@ -46,40 +47,26 @@ impl TaskHandler for EmailHandler {
             ));
         }
 
-        let parsed = match pilotwave::Task::parse(task.task_path.as_str(), &task.args_kwargs) {
-            Ok(t) => t,
-            Err(err) => {
-                return Err(TaskError::Permanent {
-                    code: err.code,
-                    detail: err.detail,
-                });
+        let parsed = match EmailPayload::parse(&task.args_kwargs) {
+            Ok(p) => p,
+            Err(PayloadError { code, detail }) => {
+                return Err(TaskError::Permanent { code, detail });
             }
         };
 
-        let kwargs = match parsed {
-            pilotwave::Task::Email(k) => k,
-            _ => {
-                return Err(TaskError::permanent(
-                    "pilotwave_worker.unknown_task",
-                    format!("unsupported task: {:?}", task.task_path),
-                ));
-            }
-        };
-
-        // Map generated kwargs into existing EmailContent.
-        if kwargs.recipient_list.is_empty() {
+        if parsed.recipient_list.is_empty() {
             return Err(TaskError::Permanent {
                 code: "pilotwave_worker.schema_error",
                 detail: "recipient_list must not be empty".to_owned(),
             });
         }
-        if kwargs.recipient_list.len() > 100 {
+        if parsed.recipient_list.len() > 100 {
             return Err(TaskError::Permanent {
                 code: "pilotwave_worker.schema_error",
                 detail: "recipient_list too long".to_owned(),
             });
         }
-        for (index, recipient) in kwargs.recipient_list.iter().enumerate() {
+        for (index, recipient) in parsed.recipient_list.iter().enumerate() {
             if !contract::is_valid_to(recipient) {
                 return Err(TaskError::Permanent {
                     code: contract::FAILURE_HEADER,
@@ -87,34 +74,20 @@ impl TaskHandler for EmailHandler {
                 });
             }
         }
-        if !contract::is_valid_to(&kwargs.from_email) {
+        if !contract::is_valid_to(&parsed.from_email) {
             return Err(TaskError::Permanent {
                 code: contract::FAILURE_HEADER,
-                detail: format!("invalid from_email: {:?}", kwargs.from_email),
+                detail: format!("invalid from_email: {:?}", parsed.from_email),
             });
         }
-        if !contract::is_valid_subject(&kwargs.subject) {
+        if !contract::is_valid_subject(&parsed.subject) {
             return Err(TaskError::Permanent {
                 code: contract::FAILURE_HEADER,
                 detail: "invalid subject".to_owned(),
             });
         }
-        if kwargs.message.len() > contract::MAX_BODY_BYTES {
-            return Err(TaskError::Permanent {
-                code: "pilotwave_worker.schema_error",
-                detail: "body too large".to_owned(),
-            });
-        }
-        if let Some(html) = &kwargs.html_message
-            && html.len() > contract::MAX_BODY_BYTES
-        {
-            return Err(TaskError::Permanent {
-                code: "pilotwave_worker.schema_error",
-                detail: "body too large".to_owned(),
-            });
-        }
-        let paths = kwargs.attachment_paths.clone().unwrap_or_default();
-        let sizes: Vec<i64> = kwargs.attachment_sizes.clone().unwrap_or_default();
+        let paths = parsed.attachment_paths.clone().unwrap_or_default();
+        let sizes: Vec<i64> = parsed.attachment_sizes.clone().unwrap_or_default();
         if paths.len() != sizes.len() {
             return Err(TaskError::Permanent {
                 code: "pilotwave_worker.schema_error",
@@ -157,11 +130,11 @@ impl TaskHandler for EmailHandler {
             }
         }
         let content = contract::EmailContent {
-            to: kwargs.recipient_list.clone(),
-            from_email: Some(kwargs.from_email.clone()),
-            subject: kwargs.subject.clone(),
-            text_body: Some(kwargs.message.clone()),
-            html_body: kwargs.html_message.clone(),
+            to: parsed.recipient_list.clone(),
+            from_email: Some(parsed.from_email.clone()),
+            subject: parsed.subject.clone(),
+            text_body: Some(parsed.message.clone()),
+            html_body: parsed.html_message.clone(),
             attachment_paths: paths,
             attachment_sizes: sizes.into_iter().map(|x| x as u64).collect(),
         };
@@ -177,8 +150,10 @@ impl TaskHandler for EmailHandler {
                 }
             };
 
+        let fail_silently = parsed.fail_silently;
         match mailer::send(&self.db, &self.email, &content, &attachments).await {
             Ok(()) => Ok(TaskOutcome::Success),
+            Err(err) if fail_silently => Ok(TaskOutcome::Success),
             Err(mailer::SendError::Transient(detail)) => Err(TaskError::Transient {
                 code: "pilotwave_worker.smtp_transient",
                 exhausted_code: contract::FAILURE_SMTP_EXHAUSTED,

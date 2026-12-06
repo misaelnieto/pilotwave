@@ -52,8 +52,8 @@ The wave binaries (Rust) drain their queues — `pilotwave-email` for
 expected, not a bug. To drain against a real Postgres host project:
 
 ```bash
-just run-worker            # oneshot: claim + send one READY task, then exit
-just run-worker -- --fg    # persistent foreground loop
+just pilotwave-email            # oneshot: claim + send one READY task, then exit
+just pilotwave-email -- --fg    # persistent foreground loop
 ```
 
 `just worker-status` shows queue counts plus the heartbeat the worker

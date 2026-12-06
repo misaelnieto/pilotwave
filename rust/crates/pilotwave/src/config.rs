@@ -166,16 +166,16 @@ impl DbConfig {
             .unwrap_or(&self.database_url)
     }
     pub fn from_env(env: &Env) -> Result<Self, String> {
-        Self::from_env_with(env, true)
+        Self::from_env_with(env)
     }
 
     /// Load config for read-only commands (status/list/inspect/log): does
     /// not require SMTP/`DEFAULT_FROM_EMAIL` and skips SMTP validation.
     pub fn from_env_read_only(env: &Env) -> Result<Self, String> {
-        Self::from_env_with(env, false)
+        Self::from_env_with(env)
     }
 
-    pub fn from_env_with(env: &Env, _require_smtp: bool) -> Result<Self, String> {
+    pub fn from_env_with(env: &Env) -> Result<Self, String> {
         let database_url = env.required("PILOTWAVE_DATABASE_URL")?;
         // Optional: empty or absent => `None` (the CLI reuses `database_url`).
         let database_url_ro = env
@@ -349,7 +349,7 @@ fn ensure_dsn_tls(dsn: &str, var_name: &str) -> Result<(), String> {
     }
     if dsn_host_is_loopback(dsn) {
         crate::logging::warn(&format!(
-            "pilotwave-worker: {var_name} lacks sslmode=require; \
+            "pilotwave: {var_name} lacks sslmode=require; \
              allowed only because the host is loopback (dev/localhost). \
              Production DSNs must append ?sslmode=require."
         ));

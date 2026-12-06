@@ -6,6 +6,7 @@ mod config;
 mod doctor;
 mod handler;
 mod mailer;
+mod payload;
 
 use std::process::ExitCode;
 
@@ -258,15 +259,7 @@ async fn run() -> worker::Result<ExitCode> {
         }
         let is_bg_child =
             matches!(&cli.command, pilotwave::cli::Command::Run(args) if args.bg_child);
-        let ec = email_config.clone().unwrap_or_else(|| EmailConfig {
-            smtp_host: String::new(),
-            smtp_port: 587,
-            smtp_use_tls: true,
-            smtp_username: None,
-            smtp_password: None,
-            from_email: String::new(),
-            attachment_roots: Vec::new(),
-        });
+        let ec = email_config.clone().expect("email configuration required");
         let handler = EmailHandler::new(config.clone(), ec);
         return match Worker::run_loop(config, handler, is_bg_child).await? {
             worker::LoopEnd::Shutdown => Ok(ExitCode::SUCCESS),
@@ -305,15 +298,7 @@ async fn run() -> worker::Result<ExitCode> {
             .map(|p| (*p).to_owned())
             .collect(),
     );
-    let ec = email_config.clone().unwrap_or_else(|| EmailConfig {
-        smtp_host: String::new(),
-        smtp_port: 587,
-        smtp_use_tls: true,
-        smtp_username: None,
-        smtp_password: None,
-        from_email: String::new(),
-        attachment_roots: Vec::new(),
-    });
+    let ec = email_config.clone().unwrap_or_default();
     let handler = EmailHandler::new(config.clone(), ec);
     let reaper_timeout = config.reaper_timeout.as_secs() as i64;
     let worker = Worker::new(

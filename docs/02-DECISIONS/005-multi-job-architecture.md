@@ -640,11 +640,13 @@ Status key:
 
 - **R9. In-process failure isolation.**
   A panic or memory blow-up takes down the whole worker and its current claim.
-  *Mitigation:* a panic boundary around each task; a watchdog that restarts or
-  stops the worker when the heartbeat stalls; memory limits from the service
-  manager; one binary per wave already limits blast radius across domains.
-  *Status:* **Accepted debt** for v1 (process isolation plus restart); revisit
-  if long-running waves make a single in-process failure too costly.
+  *Mitigation:* a panic boundary around each task (implemented in
+  `worker.rs`: a panicked handler finalizes the row as
+  `pilotwave_worker.handler_panic`); a watchdog that restarts or stops the
+  worker when the heartbeat stalls; memory limits from the service manager;
+  one binary per wave already limits blast radius across domains.
+  *Status:* **Implemented** (panic boundary); accepted debt remains for
+  watchdog/restart and memory limits.
 
 ### Packaging, operations, and data
 

@@ -38,7 +38,6 @@ pub const IMAGE_TASK_PATHS: &[&str] = &[
 ];
 
 pub const FAILURE_UNKNOWN_TASK: &str = "pilotwave_image.unknown_task";
-pub const FAILURE_NOT_IMPLEMENTED: &str = "pilotwave_image.not_implemented";
 pub const FAILURE_SCHEMA: &str = "pilotwave_image.schema_error";
 pub const FAILURE_PATH_POLICY: &str = "pilotwave_image.path_policy_violation";
 pub const FAILURE_LIMITS: &str = "pilotwave_image.limit_violation";

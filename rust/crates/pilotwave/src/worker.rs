@@ -273,7 +273,7 @@ impl<H: TaskHandler + Send + Sync + 'static> Worker<H> {
                 Err(_) => {
                     // stderr, never stdout: the probe line stays machine-readable.
                     eprintln!(
-                        "WARN pilotwave-worker: is-alive: heartbeat timed out after {}s",
+                        "WARN pilotwave: is-alive: heartbeat timed out after {}s",
                         IS_ALIVE_HEARTBEAT_TIMEOUT.as_secs()
                     );
                     println!("{}", cli::render_is_alive_error("heartbeat_read_timeout"));
@@ -281,7 +281,7 @@ impl<H: TaskHandler + Send + Sync + 'static> Worker<H> {
                 }
                 Ok(Err(err)) => {
                     // stderr, never stdout: the probe line stays machine-readable.
-                    eprintln!("WARN pilotwave-worker: is-alive: heartbeat unreadable: {err}");
+                    eprintln!("WARN pilotwave: is-alive: heartbeat unreadable: {err}");
                     println!("{}", cli::render_is_alive_error("heartbeat_read_failed"));
                     return Ok(ExitCode::from(2));
                 }

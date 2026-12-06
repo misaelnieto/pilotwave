@@ -391,10 +391,7 @@ impl ResizeTask {
 impl RotateTask {
     pub fn parse(raw: &str) -> Result<Self, PayloadError> {
         let kwargs = parse_envelope(raw)?;
-        check_known_keys(
-            &kwargs,
-            &["input_path", "output_path", "degrees", "format", "quality"],
-        )?;
+        check_known_keys(&kwargs, &["input_path", "output_path", "degrees", "format"])?;
         let input_path = string_field(&kwargs, "input_path")?;
         let output_path = string_field(&kwargs, "output_path")?;
         control_check(&input_path, "input_path")?;
@@ -415,14 +412,12 @@ impl RotateTask {
             None => return Err(err("missing degrees")),
         };
         let format = opt_format(&kwargs, "format")?;
-        let quality = opt_u8(&kwargs, "quality")?;
         if let Some(f) = format
             && let Some(pf) = format_from_path(&output_path)
             && f != pf
         {
             return Err(err("format does not agree with output_path suffix"));
         }
-        validate_quality(quality, format.or_else(|| format_from_path(&output_path)))?;
         Ok(Self {
             input_path,
             output_path,
@@ -445,7 +440,6 @@ impl CropTask {
                 "width",
                 "height",
                 "format",
-                "quality",
             ],
         )?;
         let input_path = string_field(&kwargs, "input_path")?;
@@ -481,16 +475,12 @@ impl CropTask {
         let width = req_u32(&kwargs, "width")?;
         let height = req_u32(&kwargs, "height")?;
         let format = opt_format(&kwargs, "format")?;
-        let quality = opt_u8(&kwargs, "quality")?;
         if let Some(f) = format
             && let Some(pf) = format_from_path(&output_path)
             && f != pf
         {
             return Err(err("format does not agree with output_path suffix"));
         }
-        validate_quality(quality, format.or_else(|| format_from_path(&output_path)))?;
-        let _ = left;
-        let _ = top;
         Ok(Self {
             input_path,
             output_path,

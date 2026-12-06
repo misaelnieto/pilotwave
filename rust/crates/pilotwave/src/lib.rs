@@ -1,5 +1,3 @@
-include!(concat!(env!("OUT_DIR"), "/generated.rs"));
-
 pub type CoreError = String;
 
 pub mod cli;

@@ -75,7 +75,9 @@ Rules (all enforced by the worker, never delegated to the producer):
   - `message`: required, ≤ 1 MiB.
   - `from_email`: required, single addr-spec, printable ASCII.
   - `recipient_list`: required, non-empty array of addr-specs (max 100).
-  - `fail_silently`: optional boolean, default `false`.
+  - `fail_silently`: optional boolean, default `false`. When `true`, a send
+    failure (transient or permanent) is treated as success: the task is marked
+    `SUCCESSFUL` and is not retried.
   - `html_message`: optional string, ≤ 1 MiB.
   - `attachment_paths` and `attachment_sizes`: optional arrays of equal
     length. Max 10 attachments, 6 MiB per file, 10 MiB total. Declared sizes
@@ -192,6 +194,13 @@ All permanent failures are written verbatim to `exception_class_path`:
 - `pilotwave_worker.path_policy_violation`
 - `pilotwave_worker.attachment_missing`
 - `pilotwave_worker.smtp_permanent`
+- `pilotwave_worker.unknown_task`
+- `pilotwave_worker.handler_panic`
+
+Transient failures use `pilotwave_worker.transient` (never persisted) and
+`pilotwave_worker.exhausted` (persisted at the attempt cap); `smtp_transient`
+(`pilotwave_worker.smtp_transient`) is the only email-specific transient code
+and is never persisted.
 
 Transient failures are re-queued (`status = READY`, `run_after = NOW() + delay`)
 up to 5 attempts; at the cap → `pilotwave_worker.smtp_exhausted` (persisted to
@@ -207,12 +216,18 @@ is valid only in heartbeat `metadata.last_error_code`. It never appears in
 Permanent (written verbatim to `exception_class_path`; no retry):
 
 - `pilotwave_html.schema_error`
-- `pilotwave_html.render_failed` (and obscura-missing / output-policy variants)
+- `pilotwave_html.unknown_task`
+- `pilotwave_html.output_policy_violation`
+- `pilotwave_html.obscura_missing`
+- `pilotwave_html.render_failed`
 
 Transient (requeue `READY`, `run_after = NOW() + delay`, up to 5 attempts;
-at cap → `pilotwave_html` exhausted, persisted):
+at cap → `pilotwave_html.exhausted`, persisted):
 
-- `pilotwave_html` transient render/IO errors
+- `pilotwave_html.transient` (never persisted)
+- `pilotwave_html.exhausted`
+
+
 
 `traceback` always passes through secret redaction (`sanitize_detail`) +
 truncation to exactly 4096 bytes (`TRACEBACK_MAX_BYTES=4096`), cutting on a
@@ -220,9 +235,16 @@ UTF-8 char boundary so multibyte sequences are never split.
 
 #### Image route failure codes
 
-Permanent/transient errors are reported under the `pilotwave_image.*`
-namespace (`pilotwave_image.schema_error`, `pilotwave_image.processing_error`);
-transient errors are requeued up to 5 attempts.
+Failure codes under the `pilotwave_image.*` namespace:
+
+- `pilotwave_image.schema_error`
+- `pilotwave_image.unknown_task`
+- `pilotwave_image.path_policy_violation`
+- `pilotwave_image.limit_violation`
+- `pilotwave_image.not_implemented`
+- `pilotwave_image.processing_error`
+- `pilotwave_image.transient` (never persisted)
+- `pilotwave_image.exhausted` (persisted at the attempt cap)
 
 ### Claim / zombie reaper
 
@@ -235,11 +257,11 @@ WHERE status = 'RUNNING'
   AND queue_name = $1
   AND backend_name = $2
   AND task_path = ANY($3)
-  AND started_at < NOW() - INTERVAL '5 minutes'
+  AND started_at < NOW() - INTERVAL '5 minutes'  -- window: PILOTWAVE_REAPER_TIMEOUT_SECS
   AND worker_ids->>-1 LIKE 'pilotwave-%'
 ```
 
-- Window: `started_at` older than 5 minutes.
+- Window: `started_at` older than `PILOTWAVE_REAPER_TIMEOUT_SECS` seconds (default 300).
 - Filter `worker_ids->>-1 LIKE 'pilotwave-%'`: only rows last claimed by this
   worker family are recycled.
 - Scope (`queue_name`, `backend_name`, `task_path` allowlist) matches the
