@@ -15,8 +15,10 @@ path = "src/main.rs"
 [dependencies]
 pilotwave.workspace = true
 image.workspace = true
+image-webp = "0.2.5"
 serde_json.workspace = true
 clap.workspace = true
 rich_rust.workspace = true
 tokio.workspace = true
 libc.workspace = true
+

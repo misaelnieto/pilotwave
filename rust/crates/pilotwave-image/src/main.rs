@@ -12,10 +12,11 @@ use clap::Parser;
 use config::ImageConfig;
 use handler::ImageHandler;
 use pilotwave::cli::Cli;
-use pilotwave::config::{Config, Env, IsAliveConfig};
+use pilotwave::config::{DbConfig, Env, IsAliveConfig};
 use pilotwave::daemon;
 use pilotwave::db;
 use pilotwave::logging;
+use pilotwave::task::WorkerSpec;
 use pilotwave::worker::{self, Worker};
 
 #[tokio::main(flavor = "current_thread")]
@@ -30,7 +31,7 @@ async fn main() -> ExitCode {
 }
 
 async fn run() -> worker::Result<ExitCode> {
-    let cli = Cli::parse();
+    let cli = Cli::parse_for("pilotwave-image", "Drain the django-tasks-db image queue");
     logging::set_verbose(cli.verbose);
     logging::set_quiet(cli.quiet);
     let one_shot =
@@ -57,7 +58,7 @@ async fn run() -> worker::Result<ExitCode> {
                 e,
             ))
         })?;
-        let config = Config::from_env(&env).map_err(|e| {
+        let config = DbConfig::from_env(&env).map_err(|e| {
             Box::<dyn std::error::Error>::from(std::io::Error::new(
                 std::io::ErrorKind::InvalidInput,
                 e,
@@ -154,7 +155,7 @@ async fn run() -> worker::Result<ExitCode> {
     .map_err(|e| {
         Box::<dyn std::error::Error>::from(std::io::Error::new(std::io::ErrorKind::InvalidInput, e))
     })?;
-    let config = Config::from_env(&env).map_err(|e| {
+    let config = DbConfig::from_env(&env).map_err(|e| {
         Box::<dyn std::error::Error>::from(std::io::Error::new(std::io::ErrorKind::InvalidInput, e))
     })?;
     let image_config = ImageConfig::from_env(&env).map_err(|e| {
@@ -165,9 +166,9 @@ async fn run() -> worker::Result<ExitCode> {
     logging::info(&format!(
         "starting worker_id={} queue={} backend={} tasks={}",
         config.worker_id,
-        config.queue_name,
+        handler::ImageHandler::QUEUE,
         config.backend_name,
-        config.task_paths.join(",")
+        handler::ImageHandler::TASK_PATHS.join(",")
     ));
 
     if matches!(&cli.command, pilotwave::cli::Command::Run(args) if args.bg && !args.bg_child) {
@@ -263,11 +264,20 @@ async fn run() -> worker::Result<ExitCode> {
         }
     }
     let worker_id = config.worker_id.clone();
-    let scope = db::QueueScope::from(&config);
+    let scope = db::QueueScope::new(
+        handler::ImageHandler::QUEUE.to_owned(),
+        config.backend_name.clone(),
+        handler::ImageHandler::TASK_PATHS
+            .iter()
+            .map(|p| (*p).to_owned())
+            .collect(),
+    );
     let handler = ImageHandler::new(image_config);
+    let reaper_timeout = config.reaper_timeout.as_secs() as i64;
     let worker = Worker::new(
         config,
-        db::PostgresTaskStore::new(pool, scope, worker_id, "pilotwave.image".to_owned()),
+        db::PostgresTaskStore::new(pool, scope, worker_id, "pilotwave.image".to_owned())
+            .with_reaper_timeout(reaper_timeout),
         handler,
     );
 

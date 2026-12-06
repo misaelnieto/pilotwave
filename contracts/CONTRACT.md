@@ -13,6 +13,9 @@
   - `pilotwave.tasks.image_thumbnail`, `image_resize`, `image_rotate`,
     `image_crop`, `image_convert`, `image_optimize` on `pilotwave.image`
 - **Backend name:** `pilotwave` (dedicated alias; never `default` for these queues)
+- **Heartbeat keys:** one row per wave, keyed by the queue name:
+  `pilotwave.email`, `pilotwave.image`, `pilotwave.html`. There is no legacy
+  `pilotwave_worker` key.
 
 ## Invariants
 
@@ -53,10 +56,10 @@ check must be `(run_after <= NOW() OR run_after = sentinel)` — a bare
 {
   "args": [],
   "kwargs": {
-    "to": "team@example.com",
     "subject": "Nuevo formulario: Contacto",
-    "text_body": "...",
-    "html_body": "..."
+    "message": "...",
+    "from_email": "sender@example.com",
+    "recipient_list": ["team@example.com"]
   }
 }
 ```
@@ -66,15 +69,22 @@ draining). There is no version gate.
 
 Rules (all enforced by the worker, never delegated to the producer):
 
-- `to`: single addr-spec, printable ASCII, exactly one `@`, no spaces, `<`,
-  `>` or controls. Violation → `pilotwave_worker.header_violation`, no retry.
-- `subject`: ≤ 500 characters, no controls (`\r`, `\n`, `\u0000`–`\u001f`,
-  `\u007f`). Same disposition.
-- At least one of `text_body` / `html_body` is required. Each ≤ 1 MiB;
-  the whole `args_kwargs` ≤ 2 MiB.
-- Attachments: `attachment_paths` and `attachment_sizes` must be arrays of
-  equal length. Max 10 attachments, 6 MiB per file, 10 MiB total. Declared
-  sizes are checked **before touching disk**.
+- Email payload (`pilotwave.tasks.email`, queue `pilotwave.email`):
+  - `subject`: required, ≤ 500 characters, no controls (`\r`, `\n`,
+    `\u0000`–`\u001f`, `\u007f`).
+  - `message`: required, ≤ 1 MiB.
+  - `from_email`: required, single addr-spec, printable ASCII.
+  - `recipient_list`: required, non-empty array of addr-specs (max 100).
+  - `fail_silently`: optional boolean, default `false`.
+  - `html_message`: optional string, ≤ 1 MiB.
+  - `attachment_paths` and `attachment_sizes`: optional arrays of equal
+    length. Max 10 attachments, 6 MiB per file, 10 MiB total. Declared sizes
+    are checked **before touching disk**.
+  - At least `message` is always present; `html_message` is optional.
+  - Attachments: path policy and size limits apply as below.
+- `to`/`text_body`/`html_body` are **not** part of the contract. The legacy
+  fields are gone; producers use `recipient_list`, `message` and
+  `html_message`.
 - Path policy: canonicalize, reject symlinks and `/proc`, `/sys`, `/dev`,
   `/etc`, require the result under the configured attachment roots.
   `ENOENT`/`EACCES` → `pilotwave_worker.attachment_missing` (permanent).
@@ -103,16 +113,15 @@ Rules (all enforced by the worker, never delegated to the producer):
 Rules (enforced by the worker, never delegated to the producer):
 
 - `html` is required, non-empty, ≤ 1 MiB; `args_kwargs` ≤ 2 MiB.
-- Only compiled HTML is accepted. MJML must be rendered to HTML by the
-  producer; a legacy markup field is rejected (`pilotwave_html.schema_error`,
+- Only compiled HTML is accepted. No markup-to-HTML conversion is performed
+  by the worker; a legacy markup field is rejected (`pilotwave_html.schema_error`,
   "send compiled html").
 - `output_path`: non-empty, no controls, **absolute** PNG path; parent must
   exist; no symlink component; not `/proc` `/sys` `/dev` `/etc`; canonical
   parent under `PILOTWAVE_OBSCURA_OUTPUT_ROOTS`; existing destination must
   not be a symlink. Output roots are absolute, comma-separated,
   **fail-closed** (empty ⇒ deny all). PNG written atomically (temp + rename).
-  Violation → `pilotwave_html`/`pilotwave_worker` output policy error
-  (permanent).
+  Violation → `pilotwave_html` output policy error (permanent).
 - Viewport dimensions, wait time, and timeout have hard configured maxima.
 - The resulting file must pass PNG validation before atomic publication.
 - Obscura (`PILOTWAVE_OBSCURA_BIN`) is an external child process, not a
@@ -164,6 +173,15 @@ Rules (enforced by the worker, never delegated to the producer):
 - If `format` is omitted, it is derived from `output_path`. If supplied, it
   must agree with the output extension.
 - `image_optimize` preserves the input format when `format` is omitted.
+
+### Filesystem roots and temporary files
+
+Configured roots are absolute, comma-separated and **fail-closed** (empty ⇒
+deny all). Root entries and task-supplied paths are canonicalized; symlink
+components, including symlinked roots, are rejected. `/proc`, `/sys`, `/dev`
+and `/etc` are always denied. Outputs are published through a unique
+temporary sibling in the same directory followed by an atomic rename; temp
+files are removed on failure and stale leftovers may be swept on startup.
 
 ### Failure codes
 
@@ -236,13 +254,12 @@ WHERE status = 'RUNNING'
 ### Heartbeat
 
 One row per wave with `key` equal to the worker's heartbeat namespace:
-`pilotwave_worker` (email), `pilotwave_worker:pilotwave.image` (image),
-`pilotwave_worker:pilotwave.html` (html). Written with
+`pilotwave.email`, `pilotwave.image`, `pilotwave.html`. Written with
 `INSERT ... ON CONFLICT (key) DO UPDATE`, `last_seen = NOW()` set by the
 database. `metadata` carries counters and operational identity only
 (`version`, `queue_depth_seen`, `tasks_processed`, `last_task_id`,
 `last_error_code`, `pid`, `uptime_secs`, `rss_kb`, `queue_name`,
-`orphan_depth_seen`) — never PII.
+`orphan_depth_seen`, `last_task_attempt`) — never PII.
 
 ## Pending decisions
 

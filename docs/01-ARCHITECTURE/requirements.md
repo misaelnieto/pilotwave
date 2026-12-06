@@ -65,9 +65,9 @@ and contract that govern them.
 
 ### 2.4 Heartbeat and observability
 
-- **R-OBS-1** One heartbeat row per wave keyed by namespace
-  (`pilotwave_worker`, `pilotwave_worker:pilotwave.image`,
-  `pilotwave_worker:pilotwave.html`).
+- **R-OBS-1** One heartbeat row per wave keyed by the queue name
+  (`pilotwave.email`, `pilotwave.image`, `pilotwave.html`). There is no
+  legacy `pilotwave_worker` key.
 - **R-OBS-2** Heartbeat `last_seen` set by the database; metadata carries
   counters/identity only, never PII.
 - **R-OBS-3** Expose orphan depth in `status`, heartbeat metadata, and
@@ -91,6 +91,10 @@ and contract that govern them.
   args.
 - **R-SEC-4** HTML subprocess must not inherit DSNs, SMTP credentials, or
   unrelated config.
+- **R-SEC-5** Root guards: configured roots and task-supplied paths are
+  canonicalized; symlink components (including symlinked roots) are rejected;
+  outputs use unique temporary siblings with restrictive permissions and are
+  cleaned up on failure.
 
 ### 3.2 Performance
 

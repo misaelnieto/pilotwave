@@ -19,16 +19,6 @@ impl QueueScope {
     }
 }
 
-impl From<&crate::config::Config> for QueueScope {
-    fn from(config: &crate::config::Config) -> Self {
-        Self::new(
-            config.queue_name.clone(),
-            config.backend_name.clone(),
-            config.task_paths.clone(),
-        )
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

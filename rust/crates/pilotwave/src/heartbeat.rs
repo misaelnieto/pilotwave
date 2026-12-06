@@ -12,8 +12,6 @@
 //! process (pid/uptime/rss): never recipients, subjects, bodies,
 //! `form_data`, error texts, DSNs or attachment paths.
 
-/// Row key: reuses the contract (single source).
-pub use crate::contract::HEARTBEAT_KEY;
 /// Namespaced heartbeat key for a wave queue (re-export).
 pub use crate::contract::heartbeat_key;
 

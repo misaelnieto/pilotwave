@@ -1,7 +1,7 @@
 ---
 title: 0.5.0 multi-wave architecture (email, image, html)
 type: plan
-status: completed
+status: in progress
 date: 2026-12-01
 ---
 
@@ -27,6 +27,25 @@ favour of the wave binaries.
 
 This plan supersedes the previous single-binary, multi-queue thumbnails plan.
 Breaking changes are acceptable in 0.5.0 (ADR-005).
+
+## Completed
+
+- Legacy single-binary worker stub removed; the Cargo workspace now ships
+  `pilotwave-email`, `pilotwave-image`, and `pilotwave-html` binaries.
+- Core library (`pilotwave`) implements claim/finalize/retry, heartbeat,
+  daemon, CLI, and DB access; payload types are generated from
+  `contracts/tasks/*.json`.
+- Wave handlers, configs, doctors, and packaging (`pilotwave-bins`) are in
+  place; `just build` produces the musl wheel.
+
+## Remaining
+
+- Drift fixes pending between Rust and Python validation (recipient
+  delivery, `from_email`/`fail_silently` handling, root guards and temp-file
+  hardening).
+- Contract/docs alignment (email fields, heartbeat keys, removal of legacy
+  `pilotwave_worker` key and MJML references).
+- Final verification (`just lint`, `just test`, `just build`).
 
 ## Baseline (what already exists)
 

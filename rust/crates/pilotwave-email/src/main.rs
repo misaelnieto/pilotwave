@@ -6,17 +6,18 @@ mod config;
 mod doctor;
 mod handler;
 mod mailer;
-mod payload;
 
 use std::process::ExitCode;
 
 use clap::Parser;
+use config::EmailConfig;
 use handler::EmailHandler;
 use pilotwave::cli::Cli;
-use pilotwave::config::{Config, Env, IsAliveConfig};
+use pilotwave::config::{DbConfig, Env, IsAliveConfig};
 use pilotwave::daemon;
 use pilotwave::db;
 use pilotwave::logging;
+use pilotwave::task::WorkerSpec;
 use pilotwave::worker::{self, Worker};
 
 #[tokio::main(flavor = "current_thread")]
@@ -31,7 +32,7 @@ async fn main() -> ExitCode {
 }
 
 async fn run() -> worker::Result<ExitCode> {
-    let cli = Cli::parse();
+    let cli = Cli::parse_for("pilotwave-email", "Drain the django-tasks-db email queue");
     logging::set_verbose(cli.verbose);
     logging::set_quiet(cli.quiet);
     let one_shot =
@@ -59,7 +60,7 @@ async fn run() -> worker::Result<ExitCode> {
                 e,
             ))
         })?;
-        let config = Config::from_env(&env).map_err(|e| {
+        let config = DbConfig::from_env_read_only(&env).map_err(|e| {
             Box::<dyn std::error::Error>::from(std::io::Error::new(
                 std::io::ErrorKind::InvalidInput,
                 e,
@@ -156,17 +157,39 @@ async fn run() -> worker::Result<ExitCode> {
     .map_err(|e| {
         Box::<dyn std::error::Error>::from(std::io::Error::new(std::io::ErrorKind::InvalidInput, e))
     })?;
-    let config = Config::from_env(&env).map_err(|e| {
+    let is_read_only = matches!(
+        cli.command,
+        pilotwave::cli::Command::Status
+            | pilotwave::cli::Command::Inspect(_)
+            | pilotwave::cli::Command::List(_)
+    );
+    let config = if is_read_only {
+        DbConfig::from_env_read_only(&env)
+    } else {
+        DbConfig::from_env(&env)
+    }
+    .map_err(|e| {
         Box::<dyn std::error::Error>::from(std::io::Error::new(std::io::ErrorKind::InvalidInput, e))
     })?;
+
+    let email_config = if is_read_only {
+        None
+    } else {
+        Some(EmailConfig::from_env(&env).map_err(|e| {
+            Box::<dyn std::error::Error>::from(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                e,
+            ))
+        })?)
+    };
 
     logging::debug(&format!("config: {config:?}"));
     logging::info(&format!(
         "starting worker_id={} queue={} backend={} tasks={}",
         config.worker_id,
-        config.queue_name,
+        handler::EmailHandler::QUEUE,
         config.backend_name,
-        config.task_paths.join(",")
+        handler::EmailHandler::TASK_PATHS.join(",")
     ));
 
     // --bg parent.
@@ -235,7 +258,16 @@ async fn run() -> worker::Result<ExitCode> {
         }
         let is_bg_child =
             matches!(&cli.command, pilotwave::cli::Command::Run(args) if args.bg_child);
-        let handler = EmailHandler::new(config.clone());
+        let ec = email_config.clone().unwrap_or_else(|| EmailConfig {
+            smtp_host: String::new(),
+            smtp_port: 587,
+            smtp_use_tls: true,
+            smtp_username: None,
+            smtp_password: None,
+            from_email: String::new(),
+            attachment_roots: Vec::new(),
+        });
+        let handler = EmailHandler::new(config.clone(), ec);
         return match Worker::run_loop(config, handler, is_bg_child).await? {
             worker::LoopEnd::Shutdown => Ok(ExitCode::SUCCESS),
             worker::LoopEnd::Recycle => Ok(ExitCode::from(75)),
@@ -265,11 +297,29 @@ async fn run() -> worker::Result<ExitCode> {
         }
     }
     let worker_id = config.worker_id.clone();
-    let scope = db::QueueScope::from(&config);
-    let handler = EmailHandler::new(config.clone());
+    let scope = db::QueueScope::new(
+        handler::EmailHandler::QUEUE.to_owned(),
+        config.backend_name.clone(),
+        handler::EmailHandler::TASK_PATHS
+            .iter()
+            .map(|p| (*p).to_owned())
+            .collect(),
+    );
+    let ec = email_config.clone().unwrap_or_else(|| EmailConfig {
+        smtp_host: String::new(),
+        smtp_port: 587,
+        smtp_use_tls: true,
+        smtp_username: None,
+        smtp_password: None,
+        from_email: String::new(),
+        attachment_roots: Vec::new(),
+    });
+    let handler = EmailHandler::new(config.clone(), ec);
+    let reaper_timeout = config.reaper_timeout.as_secs() as i64;
     let worker = Worker::new(
         config,
-        db::PostgresTaskStore::new(pool, scope, worker_id, "pilotwave.email".to_owned()),
+        db::PostgresTaskStore::new(pool, scope, worker_id, "pilotwave.email".to_owned())
+            .with_reaper_timeout(reaper_timeout),
         handler,
     );
 

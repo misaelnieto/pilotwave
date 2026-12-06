@@ -551,6 +551,9 @@ Status key:
   atomic rename; requeue only after a safe visibility window; `SKIP LOCKED` or
   an equivalent claim mechanism when multiple claimers are allowed. Document
   whether concurrent outputs are last-writer-wins or idempotency-keyed.
+  *Implementation (v0.5.x):* image/html `write_atomic` embeds the task id in
+  the temporary filename, avoiding collisions on concurrent writes to the
+  same output path.
   *Status:* **Must-fix**.
 
 - **R2. Validation drift between Python and Rust.**
@@ -609,6 +612,10 @@ Status key:
   pool/semaphore; keep claim, heartbeat, and finalization responsive;
   document the per-process concurrency limit; scale horizontally with more
   worker instances.
+  *Implementation (v0.5.x):* `pilotwave-image` acquires a process-local Tokio
+  semaphore with `PILOTWAVE_IMAGE_CONCURRENCY` permits (default 4) before
+  `spawn_blocking`; the permit is held for the whole task duration, bounding
+  in-process CPU contention while keeping claim/heartbeat responsive.
   *Status:* **Must-fix** for loop responsiveness; **Accepted debt** for
   multi-process orchestration (future ADR).
 
@@ -659,6 +666,9 @@ Status key:
   stage object-storage files locally; add a startup guard rejecting `/`, home
   directories, and symlinked roots; fail fast in Python when roots are
   missing; revisit a first-class object-storage bridge later.
+  *Implementation (v0.5.x):* Rust config parsers reject `/`, the home
+  directory, and symlinked roots at startup; Python `_configured_roots`
+  filters the same entries out so enqueue fails closed.
   *Status:* **Must-fix** for the root guard and documentation; **Accepted
   debt** for object storage in v1.
 

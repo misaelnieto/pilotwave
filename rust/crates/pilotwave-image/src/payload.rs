@@ -252,16 +252,52 @@ fn control_check(s: &str, field: &str) -> Result<(), PayloadError> {
 
 fn parse_envelope(raw: &str) -> Result<Value, PayloadError> {
     let root: Value = serde_json::from_str(raw).map_err(|e| err(format!("invalid JSON: {e}")))?;
-    let kwargs = root.get("kwargs").cloned().unwrap_or(root.clone());
-    if !kwargs.is_object() {
+    if !root.is_object() {
         return Err(err("payload must be a JSON object"));
     }
+    if let Some(args) = root.get("args")
+        && (!args.is_array() || !args.as_array().unwrap().is_empty())
+    {
+        return Err(err("args must be an empty array"));
+    }
+    let kwargs = root
+        .get("kwargs")
+        .ok_or_else(|| err("missing kwargs"))?
+        .clone();
+    if !kwargs.is_object() {
+        return Err(err("kwargs must be an object"));
+    }
     Ok(kwargs)
+}
+
+fn check_known_keys(kwargs: &Value, known: &[&str]) -> Result<(), PayloadError> {
+    if let Some(obj) = kwargs.as_object() {
+        for key in obj.keys() {
+            if !known.contains(&key.as_str()) {
+                return Err(err(format!("unknown key: {key}")));
+            }
+        }
+    } else {
+        return Err(err("kwargs must be an object"));
+    }
+    Ok(())
 }
 
 impl ThumbnailTask {
     pub fn parse(raw: &str) -> Result<Self, PayloadError> {
         let kwargs = parse_envelope(raw)?;
+        check_known_keys(
+            &kwargs,
+            &[
+                "input_path",
+                "output_path",
+                "width",
+                "height",
+                "fit",
+                "format",
+                "quality",
+            ],
+        )?;
         let input_path = string_field(&kwargs, "input_path")?;
         let output_path = string_field(&kwargs, "output_path")?;
         control_check(&input_path, "input_path")?;
@@ -300,6 +336,19 @@ impl ThumbnailTask {
 impl ResizeTask {
     pub fn parse(raw: &str) -> Result<Self, PayloadError> {
         let kwargs = parse_envelope(raw)?;
+        check_known_keys(
+            &kwargs,
+            &[
+                "input_path",
+                "output_path",
+                "width",
+                "height",
+                "fit",
+                "enlarge",
+                "format",
+                "quality",
+            ],
+        )?;
         let input_path = string_field(&kwargs, "input_path")?;
         let output_path = string_field(&kwargs, "output_path")?;
         control_check(&input_path, "input_path")?;
@@ -342,6 +391,10 @@ impl ResizeTask {
 impl RotateTask {
     pub fn parse(raw: &str) -> Result<Self, PayloadError> {
         let kwargs = parse_envelope(raw)?;
+        check_known_keys(
+            &kwargs,
+            &["input_path", "output_path", "degrees", "format", "quality"],
+        )?;
         let input_path = string_field(&kwargs, "input_path")?;
         let output_path = string_field(&kwargs, "output_path")?;
         control_check(&input_path, "input_path")?;
@@ -362,12 +415,14 @@ impl RotateTask {
             None => return Err(err("missing degrees")),
         };
         let format = opt_format(&kwargs, "format")?;
+        let quality = opt_u8(&kwargs, "quality")?;
         if let Some(f) = format
             && let Some(pf) = format_from_path(&output_path)
             && f != pf
         {
             return Err(err("format does not agree with output_path suffix"));
         }
+        validate_quality(quality, format.or_else(|| format_from_path(&output_path)))?;
         Ok(Self {
             input_path,
             output_path,
@@ -380,6 +435,19 @@ impl RotateTask {
 impl CropTask {
     pub fn parse(raw: &str) -> Result<Self, PayloadError> {
         let kwargs = parse_envelope(raw)?;
+        check_known_keys(
+            &kwargs,
+            &[
+                "input_path",
+                "output_path",
+                "left",
+                "top",
+                "width",
+                "height",
+                "format",
+                "quality",
+            ],
+        )?;
         let input_path = string_field(&kwargs, "input_path")?;
         let output_path = string_field(&kwargs, "output_path")?;
         control_check(&input_path, "input_path")?;
@@ -413,12 +481,14 @@ impl CropTask {
         let width = req_u32(&kwargs, "width")?;
         let height = req_u32(&kwargs, "height")?;
         let format = opt_format(&kwargs, "format")?;
+        let quality = opt_u8(&kwargs, "quality")?;
         if let Some(f) = format
             && let Some(pf) = format_from_path(&output_path)
             && f != pf
         {
             return Err(err("format does not agree with output_path suffix"));
         }
+        validate_quality(quality, format.or_else(|| format_from_path(&output_path)))?;
         let _ = left;
         let _ = top;
         Ok(Self {
@@ -436,6 +506,7 @@ impl CropTask {
 impl ConvertTask {
     pub fn parse(raw: &str) -> Result<Self, PayloadError> {
         let kwargs = parse_envelope(raw)?;
+        check_known_keys(&kwargs, &["input_path", "output_path", "format", "quality"])?;
         let input_path = string_field(&kwargs, "input_path")?;
         let output_path = string_field(&kwargs, "output_path")?;
         control_check(&input_path, "input_path")?;
@@ -461,6 +532,7 @@ impl ConvertTask {
 impl OptimizeTask {
     pub fn parse(raw: &str) -> Result<Self, PayloadError> {
         let kwargs = parse_envelope(raw)?;
+        check_known_keys(&kwargs, &["input_path", "output_path", "format", "quality"])?;
         let input_path = string_field(&kwargs, "input_path")?;
         let output_path = string_field(&kwargs, "output_path")?;
         control_check(&input_path, "input_path")?;
@@ -482,5 +554,68 @@ impl OptimizeTask {
             format,
             quality,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn thumb_raw(extra: &str) -> String {
+        format!(
+            r#"{{"args":[],"kwargs":{{"input_path":"/in.png","output_path":"/out.png","width":4{}}}}}"#,
+            extra
+        )
+    }
+
+    #[test]
+    fn parse_thumbnail_minimal() {
+        let raw = thumb_raw("");
+        let t = ThumbnailTask::parse(&raw).unwrap();
+        assert_eq!(t.width, 4);
+        assert_eq!(t.output_path, "/out.png");
+    }
+
+    #[test]
+    fn rejects_unknown_key() {
+        let raw = thumb_raw(r#","foo":1"#);
+        assert!(ThumbnailTask::parse(&raw).is_err());
+    }
+
+    #[test]
+    fn rejects_non_empty_args() {
+        let raw =
+            r#"{"args":[1],"kwargs":{"input_path":"/in.png","output_path":"/out.png","width":4}}"#;
+        assert!(ThumbnailTask::parse(raw).is_err());
+    }
+
+    #[test]
+    fn rejects_bad_quality_range() {
+        for q in [0i64, 101] {
+            let raw = format!(
+                r#"{{"args":[],"kwargs":{{"input_path":"/in.png","output_path":"/out.jpg","width":4,"quality":{}}}}}"#,
+                q
+            );
+            assert!(ThumbnailTask::parse(&raw).is_err(), "quality {q}");
+        }
+    }
+
+    #[test]
+    fn rejects_quality_for_png() {
+        let raw = r#"{"args":[],"kwargs":{"input_path":"/in.png","output_path":"/out.png","width":4,"quality":80}}"#;
+        assert!(ThumbnailTask::parse(raw).is_err());
+    }
+
+    #[test]
+    fn accepts_webp_quality() {
+        let raw = r#"{"args":[],"kwargs":{"input_path":"/in.png","output_path":"/out.webp","width":4,"quality":80}}"#;
+        let t = ThumbnailTask::parse(raw).unwrap();
+        assert_eq!(t.quality, Some(80));
+    }
+
+    #[test]
+    fn rejects_missing_required() {
+        let raw = r#"{"args":[],"kwargs":{"input_path":"/in.png","output_path":"/out.png"}}"#;
+        assert!(ThumbnailTask::parse(raw).is_err());
     }
 }

@@ -24,6 +24,7 @@ path = "../pilotwave-html/src/main.rs"
 pilotwave.workspace = true
 lettre = { version = "0.11.23", default-features = false, features = ["builder", "hostname", "smtp-transport", "tokio1", "tokio1-rustls", "ring", "webpki-roots"] }
 image.workspace = true
+image-webp = "0.2.5"
 serde_json.workspace = true
 clap.workspace = true
 tokio.workspace = true

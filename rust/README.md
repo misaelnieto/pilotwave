@@ -7,6 +7,7 @@ rust/
   Cargo.toml                 # virtual workspace, resolver = "3"
   crates/
     pilotwave/               # library: core execution infra + common CLI
+    pilotwave-bins/          # aggregator crate shipping all wave binaries
     pilotwave-email/         # binary: pilotwave.email
     pilotwave-image/         # binary: pilotwave.image
     pilotwave-html/          # binary: pilotwave.html
@@ -14,7 +15,8 @@ rust/
 
 | Crate | Kind | Responsibility |
 | --- | --- | --- |
-| `pilotwave` | library | Common execution infrastructure and CLI behavior |
+| `pilotwave` | library | Common execution infrastructure, CLI, DB access, heartbeat, config |
+| `pilotwave-bins` | aggregator | Stages all three wave binaries for the maturin wheel |
 | `pilotwave-email` | binary | Claim and execute email tasks |
 | `pilotwave-image` | binary | Process existing image files |
 | `pilotwave-html` | binary | Render HTML to PNG with Obscura |
@@ -27,38 +29,45 @@ worker's domain dependencies or handlers.
 ```bash
 cd rust
 cargo check --workspace
+cargo test --workspace
 cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
 ```
 
-The skeleton declares no external crates, so it builds offline.
+The workspace depends on external crates (tokio, sqlx, clap, image, lettre,
+etc.) and builds against the task contracts in `contracts/tasks/` (see
+`pilotwave`'s `build.rs`, which generates Rust payload types from those JSON
+schemas).
 
-## Intentionally not implemented
+## Worker model
 
-- queue claim / finalize / retry SQL and the claim loop;
-- heartbeat writes and daemon management;
-- CLI parsing, exit-code policy, and output rendering;
-- email payload validation and SMTP delivery;
-- image path policy, decoding/encoding, and atomic publication;
-- Obscura process lifecycle and HTML rendering.
-
-`todo!()` bodies and `TODO(implementation)` markers point at the ADR-005
-section that owns each piece. `main` in every worker prints a
-`skeleton: not implemented` line and exits non-zero on purpose.
-
-## Dependency policy
-
-- `pilotwave` stays dependency-light: no `lettre`, `image`, `mrml`, or
-  Obscura client.
+- `pilotwave` is dependency-light for domain concerns: no `lettre`, `image`,
+  or Obscura client. Domain dependencies live only in the crate that needs
+  them.
+- `pilotwave-email` adds `lettre` for SMTP delivery.
+- `pilotwave-image` adds `image` for decoding/encoding.
+- `pilotwave-html` shells out to the external Obscura binary; Obscura is never
+  a linked dependency.
 - Worker crates depend on `pilotwave`, never the reverse.
-- Domain dependencies live only in the crate that needs them.
-- Obscura is an external binary, never a linked dependency.
 
-## Next implementation steps
+## Payload types
 
-1. Core: `.env` loading and common config (`config.rs`).
-2. Core: claim/finalize/retry boundaries and backoff (`queue.rs`).
-3. Core: runner loop, heartbeat, and daemon behavior (`runner.rs`,
-   `heartbeat.rs`).
-4. Core: shared path policy and atomic writes (`fs.rs`).
-5. Core: shared CLI surface plus each worker's `doctor` (`cli.rs`).
-6. Domains: payload parsing/validation, then execution logic.
+Rust task payloads are generated at build time from `contracts/tasks/*.json`
+by `rust/crates/pilotwave/build.rs`. A change to those JSON files regenerates
+the `Task` enum and its kwargs structs; keep them in sync with the Python
+task definitions and `contracts/CONTRACT.md`.
+
+## Packaging
+
+`just build` runs `maturin` against `rust/crates/pilotwave-bins/Cargo.toml`
+with target `x86_64-unknown-linux-musl`, producing a wheel in `dist/` that
+contains all three static binaries.
+
+## Operational notes
+
+- `pilotwave-html` requires an external Obscura binary (`PILOTWAVE_OBSCURA_BIN`)
+  and configured output roots; see `docs/07-USER-GUIDE/02-CONFIGURATION.md`.
+- Read-only commands (`status`, `list`, `inspect`, `is-alive`) must not require
+  wave runtime config such as SMTP or Obscura.
+- Heartbeat rows are keyed per queue: `pilotwave.email`, `pilotwave.image`,
+  `pilotwave.html`.

@@ -6,7 +6,8 @@ use lettre::{
     transport::smtp::authentication::Credentials,
 };
 
-use pilotwave::config::Config;
+use crate::config::EmailConfig;
+use pilotwave::config::DbConfig;
 use pilotwave::contract::EmailContent;
 
 use crate::attachments::AttachmentFile;
@@ -38,14 +39,18 @@ pub fn build_message(
     content: &EmailContent,
     attachments: &[AttachmentFile],
 ) -> Result<Message, String> {
-    let to: Mailbox = content
-        .to
-        .parse()
-        .map_err(|err| format!("invalid to mailbox: {err}"))?;
-    let builder = Message::builder()
+    let mut builder = Message::builder()
         .from(from.clone())
-        .to(to)
         .subject(&content.subject);
+    if content.to.is_empty() {
+        return Err("recipient_list must not be empty".to_owned());
+    }
+    for recipient in &content.to {
+        let mailbox: Mailbox = recipient
+            .parse()
+            .map_err(|err| format!("invalid to mailbox: {err}"))?;
+        builder = builder.to(mailbox);
+    }
     if attachments.is_empty() {
         return match (&content.text_body, &content.html_body) {
             (Some(text), Some(html)) => builder.multipart(MultiPart::alternative_plain_html(
@@ -87,40 +92,41 @@ pub fn build_message(
         .map_err(|err| format!("message build failed: {err}"))
 }
 
-fn transport(config: &Config) -> Result<AsyncSmtpTransport<Tokio1Executor>, SendError> {
-    let mut builder = if config.smtp_use_tls {
-        AsyncSmtpTransport::<Tokio1Executor>::starttls_relay(&config.smtp_host)
+fn transport(email: &EmailConfig) -> Result<AsyncSmtpTransport<Tokio1Executor>, SendError> {
+    let mut builder = if email.smtp_use_tls {
+        AsyncSmtpTransport::<Tokio1Executor>::starttls_relay(&email.smtp_host)
             .map_err(|err| SendError::Transient(format!("smtp relay: {err}")))?
     } else {
-        AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous(&config.smtp_host)
+        AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous(&email.smtp_host)
     };
-    builder = builder.port(config.smtp_port);
-    if let (Some(user), Some(password)) = (&config.smtp_user, &config.smtp_password) {
+    builder = builder.port(email.smtp_port);
+    if let (Some(user), Some(password)) = (&email.smtp_username, &email.smtp_password) {
         builder = builder.credentials(Credentials::new(user.clone(), password.clone()));
-    } else if config.smtp_user.is_some() || config.smtp_password.is_some() {
+    } else if email.smtp_username.is_some() || email.smtp_password.is_some() {
         return Err(SendError::Transient("half credentials".into()));
     }
     Ok(builder.build())
 }
 
 pub async fn send(
-    config: &Config,
+    db: &DbConfig,
+    email: &EmailConfig,
     content: &EmailContent,
     attachments: &[AttachmentFile],
 ) -> Result<(), SendError> {
-    let mailer = transport(config)?;
-    let from: Mailbox = config
-        .from_email
+    let mailer = transport(email)?;
+    let from_str = content.from_email.as_deref().unwrap_or(&email.from_email);
+    let from: Mailbox = from_str
         .parse()
         .map_err(|err| SendError::Header(format!("invalid from mailbox: {err}")))?;
     let message = build_message(&from, content, attachments).map_err(SendError::Header)?;
-    match tokio::time::timeout(config.task_timeout, mailer.send(message)).await {
+    match tokio::time::timeout(db.task_timeout, mailer.send(message)).await {
         Ok(Ok(_)) => Ok(()),
         Ok(Err(err)) if err.is_permanent() => Err(SendError::Permanent(err.to_string())),
         Ok(Err(err)) => Err(SendError::Transient(err.to_string())),
         Err(_) => Err(SendError::Transient(format!(
             "send timeout after {}s",
-            config.task_timeout.as_secs()
+            db.task_timeout.as_secs()
         ))),
     }
 }
@@ -135,7 +141,8 @@ mod tests {
 
     fn content(text: Option<&str>, html: Option<&str>) -> EmailContent {
         EmailContent {
-            to: "team@example.com".to_owned(),
+            to: vec!["team@example.com".to_owned()],
+            from_email: Some("CRM <crm@example.com>".to_owned()),
             subject: "Hola".to_owned(),
             text_body: text.map(str::to_owned),
             html_body: html.map(str::to_owned),
@@ -195,6 +202,58 @@ mod tests {
         assert_eq!(
             SendError::Header("x".into()).code(),
             "pilotwave_worker.header_violation"
+        );
+    }
+
+    fn attachment(name: &str, bytes: &[u8]) -> AttachmentFile {
+        AttachmentFile {
+            filename: name.to_owned(),
+            bytes: bytes.to_vec(),
+        }
+    }
+
+    #[test]
+    fn with_attachments_builds_mixed_with_filename() {
+        let msg = build_message(
+            &mailbox("CRM <crm@example.com>"),
+            &content(Some("hola"), None),
+            &[attachment("a.pdf", b"datos")],
+        )
+        .unwrap();
+        let raw = String::from_utf8(msg.formatted()).unwrap();
+        assert!(raw.contains("multipart/mixed"));
+        assert!(raw.contains("a.pdf"));
+    }
+
+    fn transport_config(user: Option<&str>, password: Option<&str>) -> EmailConfig {
+        EmailConfig {
+            smtp_host: "127.0.0.1".to_owned(),
+            smtp_port: 1025,
+            smtp_use_tls: false,
+            smtp_username: user.map(str::to_owned),
+            smtp_password: password.map(str::to_owned),
+            from_email: "CRM <crm@example.com>".to_owned(),
+            attachment_roots: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn transport_construye_con_y_sin_credenciales() {
+        assert!(
+            transport(&transport_config(Some("user"), Some("secret"))).is_ok(),
+            "con AUTH debe construir"
+        );
+        assert!(
+            transport(&transport_config(None, None)).is_ok(),
+            "sin AUTH debe construir"
+        );
+        assert!(
+            transport(&transport_config(Some("user"), None)).is_err(),
+            "medio-creds deben fallar"
+        );
+        assert!(
+            transport(&transport_config(None, Some("secret"))).is_err(),
+            "medio-creds deben fallar"
         );
     }
 }

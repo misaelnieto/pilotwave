@@ -21,19 +21,14 @@
 //! - `log [-n N] [-f]`: last N lines of `PILOTWAVE_LOG_FILE` and, with `-f`,
 //!   follow appends (tail); never touches the DB.
 
-use clap::{Args, Parser, Subcommand};
+use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand};
 use std::path::PathBuf;
 
 use crate::db::models::{InspectedTask, ListQuery, ListedTask, QueueStatus, TaskStatus};
 
 /// Sidecar draining the `email` queue of `django-tasks-db`.
 #[derive(Debug, Parser)]
-#[command(
-    name = "pilotwave-worker",
-    version,
-    about = "Drain the django-tasks-db email queue",
-    arg_required_else_help = true
-)]
+#[command(version, arg_required_else_help = true)]
 pub struct Cli {
     /// Show `DEBUG` diagnostic messages (valid before or after the subcommand).
     #[arg(short, long, global = true, action = clap::ArgAction::SetTrue)]
@@ -47,6 +42,32 @@ pub struct Cli {
     pub env: Option<PathBuf>,
     #[command(subcommand)]
     pub command: Command,
+}
+
+impl Cli {
+    /// Parse with a wave-specific program name and about text (overrides the
+    /// compiled-in defaults so `--help` reflects the running binary).
+    pub fn parse_for(name: &str, about: &str) -> Self {
+        let name: &'static str = Box::leak(name.to_owned().into_boxed_str());
+        let about: &'static str = Box::leak(about.to_owned().into_boxed_str());
+        Self::from_arg_matches(&Self::command().name(name).about(about).get_matches())
+            .expect("clap matches are valid for Cli")
+    }
+
+    /// Fallible variant of [`Self::parse_for`] for tests and custom argv.
+    pub fn try_parse_for<I, T>(name: &str, about: &str, args: I) -> Result<Self, clap::Error>
+    where
+        I: IntoIterator<Item = T>,
+        T: Into<std::ffi::OsString> + Clone,
+    {
+        let name: &'static str = Box::leak(name.to_owned().into_boxed_str());
+        let about: &'static str = Box::leak(about.to_owned().into_boxed_str());
+        let matches = Self::command()
+            .name(name)
+            .about(about)
+            .try_get_matches_from(args)?;
+        Self::from_arg_matches(&matches)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Subcommand)]

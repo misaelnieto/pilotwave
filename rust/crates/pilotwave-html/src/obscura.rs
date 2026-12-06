@@ -319,8 +319,8 @@ fn reject_symlink_components(path: &Path) -> Result<(), String> {
 }
 
 /// Write `bytes` to `path` atomically (temp sibling + rename).
-pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), ObscuraError> {
-    let tmp = path.with_extension(format!("pilotwave-tmp-{}", std::process::id()));
+pub fn write_atomic(path: &Path, bytes: &[u8], task_id: &str) -> Result<(), ObscuraError> {
+    let tmp = path.with_extension(format!("pilotwave-tmp-{}-{}", std::process::id(), task_id));
     std::fs::write(&tmp, bytes).map_err(|e| {
         let _ = std::fs::remove_file(&tmp);
         ObscuraError::Failed {
@@ -386,6 +386,7 @@ pub async fn render_html(
         timeout_secs,
         &workspace,
         &output,
+        task_id,
     )
     .await;
     let _ = std::fs::remove_dir_all(&workspace);
@@ -402,6 +403,7 @@ async fn render_in_workspace(
     timeout_secs: u64,
     workspace: &Path,
     output: &Path,
+    task_id: &str,
 ) -> Result<PathBuf, ObscuraError> {
     let renderer = ObscuraRenderer::new(config.obscura_bin.clone());
     let png = renderer
@@ -413,7 +415,7 @@ async fn render_in_workspace(
             wait_ms,
         )
         .await?;
-    write_atomic(output, &png)?;
+    write_atomic(output, &png, task_id)?;
     Ok(output.to_path_buf())
 }
 

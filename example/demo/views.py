@@ -301,7 +301,7 @@ def email_view(request):
         'depth': DBTaskResult.objects.filter(
             status='READY', queue_name='pilotwave.email'
         ).count(),
-        'heartbeat': PilotwaveHeartbeat.objects.filter(key='pilotwave_worker').first(),
+        'heartbeat': PilotwaveHeartbeat.objects.filter(key='pilotwave.email').first(),
         **_tasks_context(fixed_wave='email', request=request),
         **_nav_context('email'),
     }
@@ -332,7 +332,7 @@ def image_view(request, op):
             status='READY', queue_name='pilotwave.image'
         ).count(),
         'heartbeat': PilotwaveHeartbeat.objects.filter(
-            key='pilotwave_worker:pilotwave.image'
+            key='pilotwave.image'
         ).first(),
         **_tasks_context(fixed_wave='image', request=request),
         **_nav_context('image', active_operation=operation),
@@ -375,7 +375,7 @@ def html_view(request):
             status='READY', queue_name='pilotwave.html'
         ).count(),
         'heartbeat': PilotwaveHeartbeat.objects.filter(
-            key='pilotwave_worker:pilotwave.html'
+            key='pilotwave.html'
         ).first(),
         **_tasks_context(fixed_wave='html', request=request),
         **_nav_context('html'),

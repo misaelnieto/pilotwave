@@ -3,6 +3,7 @@
 use std::fs::{self, OpenOptions};
 use std::io::{Cursor, Read};
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
 
 #[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
@@ -12,6 +13,7 @@ use image::imageops::FilterType;
 
 use pilotwave::ClaimedTask;
 use pilotwave::task::{TaskContext, TaskError, TaskHandler, TaskOutcome, WorkerSpec};
+use tokio::sync::Semaphore;
 
 use crate::config::ImageConfig;
 use crate::payload::{
@@ -56,16 +58,18 @@ pub enum ImageJob {
 
 pub struct ImageHandler {
     pub config: ImageConfig,
+    pub semaphore: Arc<Semaphore>,
 }
 
 impl ImageHandler {
     pub fn new(config: ImageConfig) -> Self {
-        Self { config }
+        let permits = config.concurrency.max(1);
+        Self {
+            config,
+            semaphore: Arc::new(Semaphore::new(permits)),
+        }
     }
 }
-
-// Back-compat alias for skeleton name.
-pub type ImageWorker = ImageHandler;
 
 impl WorkerSpec for ImageHandler {
     const QUEUE: &'static str = "pilotwave.image";
@@ -89,9 +93,22 @@ impl TaskHandler for ImageHandler {
         let job = parse_job(&task.task_path, &task.args_kwargs)?;
         let config = self.config.clone();
         let task_id = task.id.clone();
+        let semaphore = self.semaphore.clone();
 
-        let result =
-            tokio::task::spawn_blocking(move || process_job(&config, &job, &task_id)).await;
+        let permit = semaphore
+            .acquire_owned()
+            .await
+            .map_err(|_| TaskError::Transient {
+                code: FAILURE_TRANSIENT,
+                exhausted_code: FAILURE_EXHAUSTED,
+                detail: "image semaphore closed".to_owned(),
+            })?;
+
+        let result = tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            process_job(&config, &job, &task_id)
+        })
+        .await;
 
         match result {
             Ok(Ok(())) => Ok(TaskOutcome::Success),
@@ -317,7 +334,7 @@ fn format_from_path(path: &str) -> Option<ImageFormat> {
         .and_then(ImageFormat::parse)
 }
 
-fn process_job(config: &ImageConfig, job: &ImageJob, _task_id: &str) -> Result<(), TaskError> {
+fn process_job(config: &ImageConfig, job: &ImageJob, task_id: &str) -> Result<(), TaskError> {
     // Extract raw fields.
     let (input_raw, output_raw, requested_format, quality) = match job {
         ImageJob::Thumbnail(t) => (
@@ -572,7 +589,7 @@ fn process_job(config: &ImageConfig, job: &ImageJob, _task_id: &str) -> Result<(
     }
 
     let encoded = encode_image(&out_img, out_fmt, quality_from_job(job, quality))?;
-    write_atomic(&output, &encoded)?;
+    write_atomic(&output, &encoded, task_id)?;
     Ok(())
 }
 
@@ -608,16 +625,38 @@ fn encode_image(
                 .map_err(|e| transient(format!("jpeg encode: {e}")))?;
         }
         ImageFormat::Webp => {
-            let enc = image::codecs::webp::WebPEncoder::new_lossless(&mut buf);
-            img.write_with_encoder(enc)
-                .map_err(|e| transient(format!("webp encode: {e}")))?;
+            if let Some(q) = quality {
+                if !(1..=100).contains(&q) {
+                    return Err(permanent(FAILURE_SCHEMA, "quality must be 1..=100".into()));
+                }
+                let width = img.width();
+                let height = img.height();
+                let has_alpha = img.color().has_alpha();
+                let mut enc = image_webp::WebPEncoder::new(&mut buf);
+                let mut params = image_webp::EncoderParams::default();
+                params.use_lossy = true;
+                params.lossy_quality = q;
+                enc.set_params(params);
+                let res = if has_alpha {
+                    let rgba = img.to_rgba8();
+                    enc.encode(rgba.as_raw(), width, height, image_webp::ColorType::Rgba8)
+                } else {
+                    let rgb = img.to_rgb8();
+                    enc.encode(rgb.as_raw(), width, height, image_webp::ColorType::Rgb8)
+                };
+                res.map_err(|e| transient(format!("webp encode: {e}")))?;
+            } else {
+                let enc = image::codecs::webp::WebPEncoder::new_lossless(&mut buf);
+                img.write_with_encoder(enc)
+                    .map_err(|e| transient(format!("webp encode: {e}")))?;
+            }
         }
     }
     Ok(buf)
 }
 
-fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), TaskError> {
-    let tmp = path.with_extension(format!("pilotwave-tmp-{}", std::process::id()));
+fn write_atomic(path: &Path, bytes: &[u8], task_id: &str) -> Result<(), TaskError> {
+    let tmp = path.with_extension(format!("pilotwave-tmp-{}-{}", std::process::id(), task_id));
     fs::write(&tmp, bytes).map_err(|e| {
         let _ = fs::remove_file(&tmp);
         transient(format!("write temp: {e}"))
@@ -657,6 +696,7 @@ mod tests {
             max_input_bytes: 1024 * 1024,
             max_pixels: 10_000,
             max_dimension: 1024,
+            concurrency: 2,
         }
     }
 

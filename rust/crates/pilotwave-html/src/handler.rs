@@ -42,9 +42,6 @@ impl HtmlHandler {
     }
 }
 
-/// Backwards-compatible alias for the skeleton name.
-pub type HtmlWorker = HtmlHandler;
-
 impl WorkerSpec for HtmlHandler {
     const QUEUE: &'static str = "pilotwave.html";
     const TASK_PATHS: &'static [&'static str] = &[TASK_HTML];

@@ -140,7 +140,7 @@ benchmark:
 # Build the wheel with the musl Rust binary included.
 [group("Build")]
 build:
-    uv run maturin build --release --manifest-path rust/crates/pilotwave-bins/Cargo.toml --target x86_64-unknown-linux-musl --out dist
+    uv run maturin build --release --manifest-path rust/crates/pilotwave-bins/Cargo.toml --target x86_64-unknown-linux-musl --compatibility musllinux_1_2 --auditwheel check --out dist
 
 # Install the built wheel into the current environment (smoke check).
 # `--help` is intentionally DB-free: it only proves the musl binary installs

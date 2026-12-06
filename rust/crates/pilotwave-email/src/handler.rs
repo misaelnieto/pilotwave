@@ -1,7 +1,8 @@
 //! Email task handler (ported).
 
+use crate::config::EmailConfig;
 use pilotwave::ClaimedTask;
-use pilotwave::config::Config;
+use pilotwave::config::DbConfig;
 use pilotwave::contract;
 use pilotwave::task::{TaskContext, TaskError, TaskHandler, TaskOutcome, WorkerSpec};
 
@@ -14,14 +15,15 @@ pub const TASK_EMAIL: &str = "pilotwave.tasks.email";
 pub const FAILURE_UNKNOWN_TASK: &str = "pilotwave_worker.unknown_task";
 pub const FAILURE_SCHEMA: &str = "pilotwave_worker.schema_error";
 
-/// Email handler holding the shared Config.
+/// Email handler holding DB + email configuration.
 pub struct EmailHandler {
-    pub config: Config,
+    pub db: DbConfig,
+    pub email: EmailConfig,
 }
 
 impl EmailHandler {
-    pub fn new(config: Config) -> Self {
-        Self { config }
+    pub fn new(db: DbConfig, email: EmailConfig) -> Self {
+        Self { db, email }
     }
 }
 
@@ -71,11 +73,24 @@ impl TaskHandler for EmailHandler {
                 detail: "recipient_list must not be empty".to_owned(),
             });
         }
-        let to = kwargs.recipient_list[0].clone();
-        if !contract::is_valid_to(&to) {
+        if kwargs.recipient_list.len() > 100 {
+            return Err(TaskError::Permanent {
+                code: "pilotwave_worker.schema_error",
+                detail: "recipient_list too long".to_owned(),
+            });
+        }
+        for (index, recipient) in kwargs.recipient_list.iter().enumerate() {
+            if !contract::is_valid_to(recipient) {
+                return Err(TaskError::Permanent {
+                    code: contract::FAILURE_HEADER,
+                    detail: format!("invalid recipient_list[{index}]: {recipient:?}"),
+                });
+            }
+        }
+        if !contract::is_valid_to(&kwargs.from_email) {
             return Err(TaskError::Permanent {
                 code: contract::FAILURE_HEADER,
-                detail: format!("invalid to: {to:?}"),
+                detail: format!("invalid from_email: {:?}", kwargs.from_email),
             });
         }
         if !contract::is_valid_subject(&kwargs.subject) {
@@ -106,17 +121,53 @@ impl TaskHandler for EmailHandler {
                 detail: "attachment paths/sizes must be paired".to_owned(),
             });
         }
+        if paths.len() > contract::MAX_ATTACHMENTS {
+            return Err(TaskError::Permanent {
+                code: "pilotwave_worker.path_policy_violation",
+                detail: "too many attachments".to_owned(),
+            });
+        }
+        let mut total = 0_u64;
+        for (index, (path, size)) in paths.iter().zip(&sizes).enumerate() {
+            if path.is_empty() || path.contains(['\r', '\n', '\0']) {
+                return Err(TaskError::Permanent {
+                    code: "pilotwave_worker.schema_error",
+                    detail: format!("invalid path at {index}"),
+                });
+            }
+            if *size < 0 {
+                return Err(TaskError::Permanent {
+                    code: "pilotwave_worker.schema_error",
+                    detail: format!("invalid size at {index}"),
+                });
+            }
+            let sz = *size as u64;
+            if sz > contract::MAX_FILE_BYTES {
+                return Err(TaskError::Permanent {
+                    code: "pilotwave_worker.path_policy_violation",
+                    detail: "file exceeds per-file cap".to_owned(),
+                });
+            }
+            total = total.saturating_add(sz);
+            if total > contract::MAX_TOTAL_BYTES {
+                return Err(TaskError::Permanent {
+                    code: "pilotwave_worker.path_policy_violation",
+                    detail: "attachments exceed total cap".to_owned(),
+                });
+            }
+        }
         let content = contract::EmailContent {
-            to,
-            subject: kwargs.subject,
-            text_body: Some(kwargs.message),
-            html_body: kwargs.html_message,
+            to: kwargs.recipient_list.clone(),
+            from_email: Some(kwargs.from_email.clone()),
+            subject: kwargs.subject.clone(),
+            text_body: Some(kwargs.message.clone()),
+            html_body: kwargs.html_message.clone(),
             attachment_paths: paths,
             attachment_sizes: sizes.into_iter().map(|x| x as u64).collect(),
         };
 
         let attachments =
-            match attachments::load(&self.config.attachment_roots, &content.attachment_paths) {
+            match attachments::load(&self.email.attachment_roots, &content.attachment_paths) {
                 Ok(files) => files,
                 Err(err) => {
                     return Err(TaskError::Permanent {
@@ -126,7 +177,7 @@ impl TaskHandler for EmailHandler {
                 }
             };
 
-        match mailer::send(&self.config, &content, &attachments).await {
+        match mailer::send(&self.db, &self.email, &content, &attachments).await {
             Ok(()) => Ok(TaskOutcome::Success),
             Err(mailer::SendError::Transient(detail)) => Err(TaskError::Transient {
                 code: "pilotwave_worker.smtp_transient",
@@ -148,11 +199,12 @@ impl TaskHandler for EmailHandler {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::EmailConfig;
     use pilotwave::ClaimedTask;
-    use pilotwave::config::{Config, Env};
+    use pilotwave::config::{DbConfig, Env};
     use pilotwave::task::TaskContext;
 
-    fn test_config() -> Config {
+    fn test_config() -> (DbConfig, EmailConfig) {
         let values = vec![
             ("PILOTWAVE_DATABASE_URL", "postgres://u:p@127.0.0.1/db"),
             ("PILOTWAVE_TASK_PATHS", "pilotwave.tasks.mail_notification"),
@@ -168,12 +220,17 @@ mod tests {
                 .collect(),
             read_process_env: false,
         };
-        Config::from_env(&env).unwrap()
+        let db = DbConfig::from_env(&env).unwrap();
+        let email = EmailConfig::from_env(&env).unwrap();
+        (db, email)
     }
 
     #[tokio::test]
     async fn unknown_task_path_is_permanent() {
-        let handler = EmailHandler::new(test_config());
+        let handler = {
+            let (db, email) = test_config();
+            EmailHandler::new(db, email)
+        };
         let task = ClaimedTask {
             id: "00000000-0000-0000-0000-000000000000".to_owned(),
             args_kwargs: "{}".to_owned(),
@@ -197,7 +254,10 @@ mod tests {
 
     #[tokio::test]
     async fn malformed_payload_is_permanent_schema_or_header() {
-        let handler = EmailHandler::new(test_config());
+        let handler = {
+            let (db, email) = test_config();
+            EmailHandler::new(db, email)
+        };
         let task = ClaimedTask {
             id: "00000000-0000-0000-0000-000000000000".to_owned(),
             args_kwargs: "not json".to_owned(),

@@ -48,9 +48,32 @@ impl HtmlTask {
         }
         let root: Value = serde_json::from_str(args_kwargs)
             .map_err(|error| schema(format!("invalid JSON: {error}")))?;
+        if !root.is_object() {
+            return Err(schema("payload must be a JSON object".into()));
+        }
+        if let Some(args) = root.get("args")
+            && (!args.is_array() || !args.as_array().unwrap().is_empty())
+        {
+            return Err(schema("args must be an empty array".into()));
+        }
         let kwargs = root
             .get("kwargs")
             .ok_or_else(|| schema("missing kwargs".into()))?;
+        if !kwargs.is_object() {
+            return Err(schema("kwargs must be an object".into()));
+        }
+
+        // Reject unknown keys.
+        if let Some(obj) = kwargs.as_object() {
+            for key in obj.keys() {
+                if !matches!(
+                    key.as_str(),
+                    "html" | "output_path" | "width" | "height" | "wait_ms" | "timeout_secs"
+                ) {
+                    return Err(schema(format!("unknown key: {key}")));
+                }
+            }
+        }
 
         // Reject mjml source explicitly.
         if kwargs.get("mjml").is_some() {
@@ -84,10 +107,10 @@ impl HtmlTask {
             return Err(schema("invalid output_path".into()));
         }
 
-        let width = parse_optional_int(args_kwargs, "width", 1280).map_err(schema)?;
-        let height = parse_optional_int(args_kwargs, "height", 720).map_err(schema)?;
-        let wait_ms = parse_optional_int(args_kwargs, "wait_ms", 1000).map_err(schema)?;
-        let timeout_secs = parse_optional_int(args_kwargs, "timeout_secs", 30).map_err(schema)?;
+        let width = parse_optional_int(kwargs, "width", 1280).map_err(schema)?;
+        let height = parse_optional_int(kwargs, "height", 720).map_err(schema)?;
+        let wait_ms = parse_optional_int(kwargs, "wait_ms", 1000).map_err(schema)?;
+        let timeout_secs = parse_optional_int(kwargs, "timeout_secs", 30).map_err(schema)?;
 
         if width == 0 {
             return Err(schema("width must be positive".into()));
@@ -113,28 +136,14 @@ impl HtmlTask {
     }
 }
 
-fn parse_optional_int(raw: &str, key: &str, default: u64) -> Result<u64, String> {
-    let needle = format!("\"{key}\"");
-    let Some(idx) = raw.find(&needle) else {
-        return Ok(default);
-    };
-    let rest = &raw[idx + needle.len()..];
-    // skip whitespace and colon
-    let rest = rest.trim_start_matches(|c: char| c.is_whitespace() || c == ':');
-    // if the value is quoted, it's not an integer field we accept
-    if rest.starts_with('"') {
-        return Err(format!("{key} must be an integer"));
+fn parse_optional_int(kwargs: &Value, key: &str, default: u64) -> Result<u64, String> {
+    match kwargs.get(key) {
+        None | Some(Value::Null) => Ok(default),
+        Some(Value::Number(n)) => n
+            .as_u64()
+            .ok_or_else(|| format!("{key} must be an integer")),
+        Some(_) => Err(format!("{key} must be an integer")),
     }
-    let end = rest
-        .find(|c: char| !c.is_ascii_digit())
-        .unwrap_or(rest.len());
-    if end == 0 {
-        // key present but no digits; if key present at all, error
-        return Err(format!("{key} must be an integer"));
-    }
-    rest[..end]
-        .parse::<u64>()
-        .map_err(|_| format!("{key} must be an integer"))
 }
 
 #[cfg(test)]
@@ -173,5 +182,32 @@ mod tests {
     fn parse_rejects_missing_html() {
         let raw = r#"{"args":[],"kwargs":{"output_path":"/tmp/out.png"}}"#;
         assert!(HtmlTask::parse(raw).is_err());
+    }
+
+    #[test]
+    fn parse_rejects_unknown_key() {
+        let raw =
+            r#"{"args":[],"kwargs":{"html":"<p>x</p>","output_path":"/tmp/out.png","foo":1}}"#;
+        assert!(HtmlTask::parse(raw).is_err());
+    }
+
+    #[test]
+    fn parse_rejects_non_empty_args() {
+        let raw = r#"{"args":[1],"kwargs":{"html":"<p>x</p>","output_path":"/tmp/out.png"}}"#;
+        assert!(HtmlTask::parse(raw).is_err());
+    }
+
+    #[test]
+    fn parse_reads_dimensions_from_kwargs() {
+        let raw = r#"{"args":[],"kwargs":{"html":"<p>x</p>","output_path":"/tmp/out.png","width":"800"}}"#;
+        // width present but not an integer must be rejected (parsed from kwargs, not raw scan)
+        assert!(HtmlTask::parse(raw).is_err());
+    }
+
+    #[test]
+    fn parse_ignores_keys_inside_html() {
+        let raw = r#"{"args":[],"kwargs":{"html":"width: 999","output_path":"/tmp/out.png"}}"#;
+        let p = HtmlTask::parse(raw).unwrap();
+        assert_eq!(p.width, 1280);
     }
 }

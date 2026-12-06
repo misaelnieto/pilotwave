@@ -10,7 +10,7 @@ use std::time::Duration;
 use std::process::ExitCode;
 
 use crate::cli::{self, DaemonInfo};
-use crate::config::Config;
+use crate::config::DbConfig;
 
 use crate::QueueScope;
 use crate::daemon;
@@ -154,7 +154,8 @@ pub struct OrphanState {
 /// Worker oneshot/loop: `config` for scope, `store` for the DB, `handler` for
 /// domain execution.
 pub struct Worker<H> {
-    config: Config,
+    config: DbConfig,
+    scope: QueueScope,
     store: PostgresTaskStore,
     handler: H,
     orphan_depth_seen: std::sync::atomic::AtomicI64,
@@ -164,9 +165,15 @@ pub struct Worker<H> {
 impl<H: TaskHandler + Send + Sync + 'static> Worker<H> {
     /// Build the worker on an already-connected pool (the caller picks the
     /// connection policy: fail loud in oneshots, backoff in loops).
-    pub fn new(config: Config, store: PostgresTaskStore, handler: H) -> Self {
+    pub fn new(config: DbConfig, store: PostgresTaskStore, handler: H) -> Self {
+        let scope = QueueScope::new(
+            H::QUEUE.to_owned(),
+            config.backend_name.clone(),
+            H::TASK_PATHS.iter().map(|p| (*p).to_owned()).collect(),
+        );
         Self {
             config,
+            scope,
             store,
             handler,
             orphan_depth_seen: std::sync::atomic::AtomicI64::new(0),
@@ -360,9 +367,9 @@ impl<H: TaskHandler + Send + Sync + 'static> Worker<H> {
         // Scope metadata only: no secrets or bodies.
         logging::debug(&format!(
             "claim scope queue={} backend={} tasks={} worker_id={}",
-            self.config.queue_name,
+            self.scope.queue_name,
             self.config.backend_name,
-            self.config.task_paths.join(","),
+            self.scope.task_paths.join(","),
             self.config.worker_id
         ));
         let mut processed = 0usize;
@@ -432,7 +439,7 @@ impl<H: TaskHandler + Send + Sync + 'static> Worker<H> {
             task.args_kwargs.len(),
             task.attempts
         ));
-        if !self.config.task_paths.iter().any(|p| p == &task.task_path) {
+        if !self.scope.task_paths.iter().any(|p| p == &task.task_path) {
             let code = "pilotwave_worker.schema_error";
             let detail = format!("unknown task_path: {}", task.task_path);
             self.store
@@ -442,29 +449,53 @@ impl<H: TaskHandler + Send + Sync + 'static> Worker<H> {
             return Ok(Some(code.to_owned()));
         }
         let ctx = TaskContext {
-            scope: &QueueScope::from(&self.config),
+            scope: &self.scope,
             attempt: task.attempts as u32,
         };
-        match self.handler.handle(task, &ctx).await {
-            Ok(TaskOutcome::Success) => {
+        let mut fut = Box::pin(self.handler.handle(task, &ctx));
+        let handle_outcome = std::future::poll_fn(|cx| {
+            match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| fut.as_mut().poll(cx))) {
+                Ok(std::task::Poll::Ready(result)) => std::task::Poll::Ready(Ok(result)),
+                Ok(std::task::Poll::Pending) => std::task::Poll::Pending,
+                Err(panic) => std::task::Poll::Ready(Err(panic)),
+            }
+        })
+        .await;
+
+        match handle_outcome {
+            Ok(Ok(TaskOutcome::Success)) => {
                 self.store.finalize_success(&task.id).await?;
                 logging::info(&format!("finalized id={} SUCCESSFUL", task.id));
                 Ok(None)
             }
-            Err(TaskError::Permanent { code, detail }) => {
+            Ok(Err(TaskError::Permanent { code, detail })) => {
                 let detail = db::sanitize_detail(&detail);
                 self.store.finalize_failed(&task.id, code, &detail).await?;
                 logging::info(&format!("finalized id={} FAILED {code}", task.id));
                 Ok(Some(code.to_owned()))
             }
-            Err(TaskError::Transient {
+            Ok(Err(TaskError::Transient {
                 code: _,
                 exhausted_code,
                 detail,
-            }) => {
+            })) => {
                 let detail = db::sanitize_detail(&detail);
                 self.settle_transient(task, "pilotwave_worker.transient", exhausted_code, detail)
                     .await
+            }
+            Err(panic) => {
+                let msg = if let Some(s) = panic.downcast_ref::<&str>() {
+                    (*s).to_owned()
+                } else if let Some(s) = panic.downcast_ref::<String>() {
+                    s.clone()
+                } else {
+                    "unknown panic".to_owned()
+                };
+                let code = "pilotwave_worker.handler_panic";
+                let detail = db::sanitize_detail(&format!("handler panicked: {msg}"));
+                self.store.finalize_failed(&task.id, code, &detail).await?;
+                logging::error(&format!("finalized id={} FAILED {code}: {msg}", task.id));
+                Ok(Some(code.to_owned()))
             }
         }
     }
@@ -595,7 +626,7 @@ impl<H: TaskHandler + Send + Sync + 'static> Worker<H> {
             .orphan_depth_seen
             .load(std::sync::atomic::Ordering::Relaxed);
         let meta = heartbeat::render_metadata(&heartbeat::BeatCounters {
-            queue_name: self.config.queue_name.clone(),
+            queue_name: self.scope.queue_name.clone(),
             queue_depth_seen: due_seen,
             orphan_depth_seen,
             tasks_processed: processed,
@@ -627,7 +658,7 @@ impl<H: TaskHandler + Send + Sync + 'static> Worker<H> {
     ///   and the allocator recovers fragmented memory.
     /// - Heartbeat: beat before the drain (pre-send) and after (updated
     ///   counters), plus a final one before recycling.
-    pub async fn run_loop(config: Config, handler: H, is_bg_child: bool) -> Result<LoopEnd> {
+    pub async fn run_loop(config: DbConfig, handler: H, is_bg_child: bool) -> Result<LoopEnd> {
         let _pid_guard = if is_bg_child {
             let (pid_path, _) = daemon::paths(&config).map_err(invalid_input)?;
             Some(daemon::acquire(&pid_path).map_err(|err| {
@@ -652,18 +683,24 @@ impl<H: TaskHandler + Send + Sync + 'static> Worker<H> {
             logging::error(&err);
             return Err(invalid_input(err));
         }
+        let reaper_timeout = config.reaper_timeout.as_secs() as i64;
         let worker_id = config.worker_id.clone();
-        let scope = db::QueueScope::from(&config);
+        let scope = db::QueueScope::new(
+            H::QUEUE.to_owned(),
+            config.backend_name.clone(),
+            H::TASK_PATHS.iter().map(|p| (*p).to_owned()).collect(),
+        );
         let worker = Self::new(
             config,
-            PostgresTaskStore::new(pool, scope, worker_id, H::HEARTBEAT_NAMESPACE.to_owned()),
+            PostgresTaskStore::new(pool, scope, worker_id, H::HEARTBEAT_NAMESPACE.to_owned())
+                .with_reaper_timeout(reaper_timeout),
             handler,
         );
         logging::debug(&format!(
             "claim scope queue={} backend={} tasks={} worker_id={}",
-            worker.config.queue_name,
+            H::QUEUE,
             worker.config.backend_name,
-            worker.config.task_paths.join(","),
+            H::TASK_PATHS.join(","),
             worker.config.worker_id
         ));
         logging::info(&format!(

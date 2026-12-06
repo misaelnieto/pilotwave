@@ -65,7 +65,13 @@ bindings = "bin"
 python-source = "python"
 manifest-path = "rust/crates/pilotwave-bins/Cargo.toml"
 module-name = "pilotwave"
-
+sdist-generator = "git"
+include = [
+  { path = "rust/crates/pilotwave-email/**/*", format = "sdist" },
+  { path = "rust/crates/pilotwave-image/**/*", format = "sdist" },
+  { path = "rust/crates/pilotwave-html/**/*", format = "sdist" },
+  { path = "contracts/tasks/**/*", format = "sdist" },
+]
 [tool.pytest.ini_options]
 minversion = "9.0"
 addopts = "-ra -q"

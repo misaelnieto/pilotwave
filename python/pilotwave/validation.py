@@ -430,10 +430,18 @@ def _configured_roots(setting_name: str) -> tuple[str, ...]:
         return ()
 
     roots = []
+    home = os.path.expanduser('~')
     for root in raw:
         if not os.path.isabs(root):
             continue
         normalized = os.path.normpath(root)
+        # Root guards (R11): reject filesystem root, the user's home
+        # directory, and symlinked roots. Such roots are dropped so that
+        # access fails closed rather than allowing broad traversal.
+        if normalized in ('/', home):
+            continue
+        if os.path.islink(normalized):
+            continue
         if os.path.isdir(normalized):
             roots.append(normalized)
     return tuple(roots)

@@ -20,6 +20,7 @@ pub struct PostgresTaskStore {
     scope: QueueScope,
     worker_id: String,
     heartbeat_key: String,
+    reaper_timeout_secs: i64,
 }
 
 /// Words whose `key=value` pairs are redacted before persisting (contract
@@ -115,7 +116,15 @@ impl PostgresTaskStore {
             scope,
             worker_id,
             heartbeat_key,
+            reaper_timeout_secs: 300,
         }
+    }
+
+    /// Override the reaper window (seconds). Rows RUNNING older than this
+    /// are requeued by [`TaskStore::reap_zombies`].
+    pub fn with_reaper_timeout(mut self, secs: i64) -> Self {
+        self.reaper_timeout_secs = secs;
+        self
     }
 
     // No explicit `close()`: `sqlx::Pool` closes on drop and no exit path
@@ -235,7 +244,7 @@ const REAPER_SQL: &str = r#"
       AND queue_name = $1
       AND backend_name = $2
       AND task_path = ANY($3)
-      AND started_at < NOW() - INTERVAL '5 minutes'
+      AND started_at < NOW() - ($4 * INTERVAL '1 second')
       AND worker_ids->>-1 LIKE 'pilotwave-%'
     "#;
 
@@ -441,6 +450,7 @@ impl TaskStore for PostgresTaskStore {
             .bind(&self.scope.queue_name)
             .bind(&self.scope.backend_name)
             .bind(&self.scope.task_paths)
+            .bind(self.reaper_timeout_secs)
             .execute(&self.pool)
             .await?;
         Ok(done.rows_affected())
@@ -586,7 +596,7 @@ mod tests {
         assert!(!REAPER_SQL.contains("pilotwave.email"));
         assert!(!REAPER_SQL.contains("pilotwave.thumbnails"));
         assert!(REAPER_SQL.contains("status = 'RUNNING'"));
-        assert!(REAPER_SQL.contains("INTERVAL '5 minutes'"));
+        assert!(REAPER_SQL.contains("INTERVAL '1 second'"));
         // claim has the same three scope binds + no hardcoded queue.
         for sql in [CLAIM_SQL, CLAIM_BY_ID_SQL, COUNT_DUE_SQL] {
             assert!(sql.contains("queue_name"), "{sql}");

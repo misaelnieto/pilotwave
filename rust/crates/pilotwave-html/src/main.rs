@@ -11,8 +11,9 @@ use std::process::ExitCode;
 
 use pilotwave::clap::Parser;
 use pilotwave::cli;
-use pilotwave::config::Config;
+use pilotwave::config::DbConfig;
 use pilotwave::db;
+use pilotwave::task::WorkerSpec;
 use pilotwave::worker;
 
 fn main() -> ExitCode {
@@ -30,7 +31,7 @@ fn main() -> ExitCode {
 }
 
 async fn run() -> worker::Result<ExitCode> {
-    let cli = cli::Cli::parse();
+    let cli = cli::Cli::parse_for("pilotwave-html", "Drain the django-tasks-db html queue");
     pilotwave::logging::set_verbose(cli.verbose);
     pilotwave::logging::set_quiet(cli.quiet);
     let one_shot = !matches!(&cli.command, cli::Command::Run(args) if args.fg || args.bg_child);
@@ -76,42 +77,6 @@ async fn run() -> worker::Result<ExitCode> {
                 return Ok(ExitCode::from(1));
             }
         };
-        // defaults
-        if env.get("PILOTWAVE_QUEUE_NAME").is_none() {
-            unsafe {
-                std::env::set_var("PILOTWAVE_QUEUE_NAME", "pilotwave.html");
-            }
-        }
-        if env.get("PILOTWAVE_TASK_PATHS").is_none() {
-            unsafe {
-                std::env::set_var("PILOTWAVE_TASK_PATHS", "pilotwave.tasks.html");
-            }
-        }
-        if env.get("EMAIL_HOST").is_none() {
-            unsafe {
-                std::env::set_var("EMAIL_HOST", "localhost");
-            }
-        }
-        if env.get("EMAIL_USE_TLS").is_none() {
-            unsafe {
-                std::env::set_var("EMAIL_USE_TLS", "false");
-            }
-        }
-        if env.get("PILOTWAVE_ALLOW_PLAINTEXT_SMTP").is_none() {
-            unsafe {
-                std::env::set_var("PILOTWAVE_ALLOW_PLAINTEXT_SMTP", "true");
-            }
-        }
-        if env.get("PILOTWAVE_ALLOW_ANONYMOUS_SMTP").is_none() {
-            unsafe {
-                std::env::set_var("PILOTWAVE_ALLOW_ANONYMOUS_SMTP", "true");
-            }
-        }
-        if env.get("DEFAULT_FROM_EMAIL").is_none() {
-            unsafe {
-                std::env::set_var("DEFAULT_FROM_EMAIL", "Pilotwave <noreply@example.com>");
-            }
-        }
         match doctor::run(&env) {
             Ok(()) => return Ok(ExitCode::SUCCESS),
             Err(err) => {
@@ -128,48 +93,11 @@ async fn run() -> worker::Result<ExitCode> {
         Err(msg) => return bad_config(msg),
     };
 
-    // defaults based on loaded env (so --env file keeps precedence).
-    if env.get("PILOTWAVE_QUEUE_NAME").is_none() {
-        unsafe {
-            std::env::set_var("PILOTWAVE_QUEUE_NAME", "pilotwave.html");
-        }
-    }
-    if env.get("PILOTWAVE_TASK_PATHS").is_none() {
-        unsafe {
-            std::env::set_var("PILOTWAVE_TASK_PATHS", "pilotwave.tasks.html");
-        }
-    }
-    if env.get("EMAIL_HOST").is_none() {
-        unsafe {
-            std::env::set_var("EMAIL_HOST", "localhost");
-        }
-    }
-    if env.get("EMAIL_USE_TLS").is_none() {
-        unsafe {
-            std::env::set_var("EMAIL_USE_TLS", "false");
-        }
-    }
-    if env.get("PILOTWAVE_ALLOW_PLAINTEXT_SMTP").is_none() {
-        unsafe {
-            std::env::set_var("PILOTWAVE_ALLOW_PLAINTEXT_SMTP", "true");
-        }
-    }
-    if env.get("PILOTWAVE_ALLOW_ANONYMOUS_SMTP").is_none() {
-        unsafe {
-            std::env::set_var("PILOTWAVE_ALLOW_ANONYMOUS_SMTP", "true");
-        }
-    }
-    if env.get("DEFAULT_FROM_EMAIL").is_none() {
-        unsafe {
-            std::env::set_var("DEFAULT_FROM_EMAIL", "Pilotwave <noreply@example.com>");
-        }
-    }
-
     if let cli::Command::IsAlive(args) = &cli.command {
         return run_is_alive_probe(&env, args).await;
     }
 
-    let config = match Config::from_env(&env) {
+    let config = match DbConfig::from_env(&env) {
         Ok(c) => c,
         Err(msg) => return bad_config(msg),
     };
@@ -198,9 +126,9 @@ async fn run() -> worker::Result<ExitCode> {
         pilotwave::logging::info(&format!(
             "starting worker_id={} queue={} backend={} tasks={}",
             config.worker_id,
-            config.queue_name,
+            handler::HtmlHandler::QUEUE,
             config.backend_name,
-            config.task_paths.join(",")
+            handler::HtmlHandler::TASK_PATHS.join(",")
         ));
     }
 
@@ -315,10 +243,19 @@ async fn run() -> worker::Result<ExitCode> {
         return Err(worker::invalid_input(err));
     }
     let worker_id = config.worker_id.clone();
-    let scope = db::QueueScope::from(&config);
+    let scope = db::QueueScope::new(
+        handler::HtmlHandler::QUEUE.to_owned(),
+        config.backend_name.clone(),
+        handler::HtmlHandler::TASK_PATHS
+            .iter()
+            .map(|p| (*p).to_owned())
+            .collect(),
+    );
+    let reaper_timeout = config.reaper_timeout.as_secs() as i64;
     let w = worker::Worker::new(
         config,
-        db::PostgresTaskStore::new(pool, scope, worker_id, "pilotwave.html".to_owned()),
+        db::PostgresTaskStore::new(pool, scope, worker_id, "pilotwave.html".to_owned())
+            .with_reaper_timeout(reaper_timeout),
         handler,
     );
 
@@ -379,7 +316,14 @@ async fn run_is_alive_probe(
             return Ok(ExitCode::from(2));
         }
     };
-    let scope = db::QueueScope::new(String::new(), String::new(), Vec::new());
+    let scope = db::QueueScope::new(
+        handler::HtmlHandler::QUEUE.to_owned(),
+        pilotwave::contract::BACKEND_DEFAULT.to_owned(),
+        handler::HtmlHandler::TASK_PATHS
+            .iter()
+            .map(|p| (*p).to_owned())
+            .collect(),
+    );
     let store = db::PostgresTaskStore::new(
         pool,
         scope,

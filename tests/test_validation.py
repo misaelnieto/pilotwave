@@ -290,3 +290,81 @@ def test_valid_html_payload_passes(roots):
 
 def test_valid_email_payload_passes():
     validate_task_payload(TASK_PATH_EMAIL, (), EMAIL_PAYLOAD)
+
+
+def test_rejects_positional_args():
+    with pytest.raises(InvalidTask, match='positional'):
+        validate_task_payload(TASK_PATH_EMAIL, (1,), EMAIL_PAYLOAD)
+
+
+def test_image_rejects_unknown_keyword(roots):
+    with pytest.raises(InvalidTask, match='does not accept'):
+        validate_task_payload(TASK_PATH_IMAGE_THUMBNAIL, (), _thumbnail_payload(roots, foo=1))
+
+
+def test_html_rejects_unknown_keyword(roots):
+    with pytest.raises(InvalidTask, match='does not accept'):
+        validate_task_payload(TASK_PATH_HTML, (), _html_payload(roots, foo=1))
+
+
+def test_image_rejects_dotdot_path_component(roots):
+    with pytest.raises(InvalidTask, match=r'\.\.'):
+        validate_task_payload(
+            TASK_PATH_IMAGE_THUMBNAIL,
+            (),
+            _thumbnail_payload(roots, input_path=str(roots.read / '..' / 'x.png')),
+        )
+
+
+def test_image_rejects_control_chars_in_path(roots):
+    with pytest.raises(InvalidTask, match='control'):
+        validate_task_payload(
+            TASK_PATH_IMAGE_THUMBNAIL,
+            (),
+            _thumbnail_payload(roots, input_path=str(roots.read / 'a\x01.png')),
+        )
+
+
+def test_image_rejects_non_absolute_output(roots):
+    with pytest.raises(InvalidTask, match='absolute'):
+        validate_task_payload(
+            TASK_PATH_IMAGE_THUMBNAIL,
+            (),
+            _thumbnail_payload(roots, output_path='relative.png'),
+        )
+
+
+def test_image_rejects_quality_below_configured_min(roots, settings):
+    settings.PILOTWAVE_IMAGE_MIN_QUALITY = 50
+    with pytest.raises(InvalidTask, match='quality must be between 50 and 100'):
+        validate_task_payload(
+            TASK_PATH_IMAGE_THUMBNAIL,
+            (),
+            _thumbnail_payload(roots, output_path=str(roots.write / 'output.jpg'), quality=49),
+        )
+
+
+def test_image_rejects_quality_for_webp(roots):
+    # quality range for webp is the same; ensure bad value is rejected
+    with pytest.raises(InvalidTask, match='quality'):
+        validate_task_payload(
+            TASK_PATH_IMAGE_THUMBNAIL,
+            (),
+            _thumbnail_payload(roots, output_path=str(roots.write / 'output.webp'), quality=0),
+        )
+
+
+def test_fail_closed_empty_write_roots(roots):
+    with (
+        override_settings(PILOTWAVE_IMAGE_WRITE_ROOTS=[]),
+        pytest.raises(InvalidTask, match='fail-closed'),
+    ):
+        validate_task_payload(TASK_PATH_IMAGE_THUMBNAIL, (), _thumbnail_payload(roots))
+
+
+def test_fail_closed_empty_html_roots(roots):
+    with (
+        override_settings(PILOTWAVE_OBSCURA_OUTPUT_ROOTS=[]),
+        pytest.raises(InvalidTask, match='fail-closed'),
+    ):
+        validate_task_payload(TASK_PATH_HTML, (), _html_payload(roots))

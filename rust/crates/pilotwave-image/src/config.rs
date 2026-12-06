@@ -13,6 +13,8 @@ pub struct ImageConfig {
     pub max_input_bytes: u64,
     pub max_pixels: u64,
     pub max_dimension: u32,
+    /// Max concurrent image tasks per process (R7). Env: PILOTWAVE_IMAGE_CONCURRENCY (default 4).
+    pub concurrency: usize,
 }
 
 fn parse_roots(
@@ -30,6 +32,9 @@ fn parse_roots(
     };
     if roots.iter().any(|r| !r.is_absolute()) {
         return Err(format!("{name} must be absolute paths"));
+    }
+    for root in &roots {
+        pilotwave::config::validate_root(root).map_err(|e| format!("{name}: {e}"))?;
     }
     Ok(roots)
 }
@@ -51,12 +56,19 @@ impl ImageConfig {
         }
         let max_dimension = max_dimension_raw as u32;
 
+        let concurrency_raw = env.u64("PILOTWAVE_IMAGE_CONCURRENCY", 4)?;
+        if concurrency_raw == 0 {
+            return Err("PILOTWAVE_IMAGE_CONCURRENCY must be >= 1".into());
+        }
+        let concurrency = concurrency_raw as usize;
+
         Ok(Self {
             read_roots,
             write_roots,
             max_input_bytes,
             max_pixels,
             max_dimension,
+            concurrency,
         })
     }
 }

@@ -48,6 +48,10 @@ impl HtmlConfig {
         if output_roots.iter().any(|r| !r.is_absolute()) {
             return Err("PILOTWAVE_OBSCURA_OUTPUT_ROOTS must be absolute paths".into());
         }
+        for root in &output_roots {
+            pilotwave::config::validate_root(root)
+                .map_err(|e| format!("PILOTWAVE_OBSCURA_OUTPUT_ROOTS: {e}"))?;
+        }
 
         let max_width = env.u64("PILOTWAVE_HTML_MAX_WIDTH", 4096)? as u32;
         if max_width == 0 {

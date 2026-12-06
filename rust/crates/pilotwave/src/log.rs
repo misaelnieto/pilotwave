@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::cli::LogArgs;
-use crate::config::Config;
+use crate::config::DbConfig;
 
 /// Append poll interval for `-f` (~500 ms).
 pub const FOLLOW_POLL: Duration = Duration::from_millis(500);
@@ -31,7 +31,7 @@ const FOLLOW_MAX_READ: u64 = 16 * 1024 * 1024;
 /// Resolve the file to read: require an absolute `PILOTWAVE_LOG_FILE` and an
 /// existing file (never created empty: when missing, fail loud with path and
 /// cause, exit 1).
-pub fn resolve_log_file(config: &Config) -> Result<PathBuf, String> {
+pub fn resolve_log_file(config: &DbConfig) -> Result<PathBuf, String> {
     let path = config.log_file.clone().ok_or_else(|| {
         "PILOTWAVE_LOG_FILE not configured: `log` needs the absolute path of the daemon log"
             .to_owned()
@@ -175,7 +175,7 @@ fn write_stdout(data: &[u8]) -> std::io::Result<()> {
 
 /// `log`: tail of `PILOTWAVE_LOG_FILE`. Without `-f` print and exit; with
 /// `-f` follow appends until SIGTERM/SIGINT (exit 0). Never touches the DB.
-pub async fn run_log(config: &Config, args: &LogArgs) -> Result<(), Box<dyn std::error::Error>> {
+pub async fn run_log(config: &DbConfig, args: &LogArgs) -> Result<(), Box<dyn std::error::Error>> {
     let fail = |msg: String| -> Box<dyn std::error::Error> {
         eprintln!("error: {msg}");
         Box::new(std::io::Error::new(std::io::ErrorKind::InvalidInput, msg))
@@ -340,32 +340,21 @@ mod tests {
 
     /// Minimal in-memory `Config` to test `resolve_log_file` without
     /// environment or DB.
-    fn test_config(log: Option<PathBuf>) -> Config {
-        Config {
+    fn test_config(log: Option<PathBuf>) -> DbConfig {
+        DbConfig {
             database_url: "postgres://u:p@127.0.0.1/db".to_owned(),
             database_url_ro: None,
             worker_id: "test".to_owned(),
-            queue_name: "pilotwave.email".to_owned(),
             backend_name: "default".to_owned(),
-            task_paths: vec!["pilotwave.tasks.mail_notification".to_owned()],
             poll_min: Duration::from_millis(1500),
             poll_max: Duration::from_millis(5000),
             task_timeout: Duration::from_secs(30),
+            reaper_timeout: Duration::from_secs(300),
             max_attempts: 5,
             recycle_n: 5_000,
-            smtp_host: "smtp.example.com".to_owned(),
-            smtp_port: 587,
-            smtp_use_tls: true,
-            smtp_user: Some("user".to_owned()),
-            smtp_password: Some("secret".to_owned()),
-            attachment_roots: Vec::new(),
-            from_email: "CRM <crm@example.com>".to_owned(),
             skip_grant_check: false,
             pid_file: None,
             log_file: log,
-            obscura_bin: "obscura".to_owned(),
-            obscura_settle_secs: 1,
-            thumbnail_roots: Vec::new(),
         }
     }
 

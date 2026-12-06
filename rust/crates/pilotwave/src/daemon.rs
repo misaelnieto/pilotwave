@@ -17,14 +17,14 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use crate::config::Config;
+use crate::config::DbConfig;
 
 /// Resolve the `status` daemon section without touching the DB.
 ///
 /// Without `PILOTWAVE_PID_FILE` => `NotConfigured` (no log required, unlike
 /// `paths()`); with a pidfile, probe the lock + identity and resolve
 /// uptime/rss best-effort (`None` = unreadable `/proc` => `n/a`).
-pub fn describe(config: &Config) -> crate::cli::DaemonInfo {
+pub fn describe(config: &DbConfig) -> crate::cli::DaemonInfo {
     describe_pid_file(config.pid_file.as_ref())
 }
 
@@ -55,7 +55,7 @@ pub fn describe_pid_file(pid_file: Option<&PathBuf>) -> crate::cli::DaemonInfo {
 ///   (idempotent).
 /// - The wait derives from `task_timeout` + 5 s with a 35 s floor and the
 ///   SIGKILL phase waits 5 s more (see `STOP_*`).
-pub fn run_stop(config: &Config) -> Result<StopOutcome, Box<dyn std::error::Error>> {
+pub fn run_stop(config: &DbConfig) -> Result<StopOutcome, Box<dyn std::error::Error>> {
     let Some(pid_path) = config.pid_file.as_ref() else {
         let msg = "PILOTWAVE_PID_FILE not configured: without a pidfile there is no daemon to stop";
         return Err(
@@ -95,7 +95,7 @@ pub enum BgOutcome {
 /// used to truncate the file after the winning child had published, so
 /// later probes and `stop` no longer identified the running daemon.
 pub fn run_bg_parent(
-    config: &Config,
+    config: &DbConfig,
     verbose: bool,
     env_path: Option<&std::path::Path>,
 ) -> Result<BgOutcome, Box<dyn std::error::Error>> {
@@ -220,7 +220,7 @@ pub fn wait_for_running(path: &Path, timeout: Duration) -> Option<u32> {
 
 /// Daemon paths. Both must be configured (absolute) for `--bg` /
 /// `--bg-child`; every other subcommand ignores them.
-pub fn paths(config: &Config) -> Result<(PathBuf, PathBuf), String> {
+pub fn paths(config: &DbConfig) -> Result<(PathBuf, PathBuf), String> {
     let pid = config.pid_file.clone().ok_or_else(|| {
         "PILOTWAVE_PID_FILE must be set to an absolute path to use --bg".to_owned()
     })?;

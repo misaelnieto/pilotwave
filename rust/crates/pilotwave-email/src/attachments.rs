@@ -256,4 +256,88 @@ mod tests {
         let err = load(std::slice::from_ref(&root), &[p]).unwrap_err();
         assert_eq!(err.code(), "pilotwave_worker.path_policy_violation");
     }
+
+    #[test]
+    fn direct_file_symlink_is_rejected() {
+        let root = tempdir("root");
+        let target = write(&root, "real.pdf", b"x");
+        let link = root.join("link.pdf");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let err = load(
+            std::slice::from_ref(&root),
+            &[link.to_string_lossy().into_owned()],
+        )
+        .unwrap_err();
+        assert_eq!(err.code(), "pilotwave_worker.path_policy_violation");
+    }
+
+    #[test]
+    fn empty_roots_deny_everything_fail_closed() {
+        let root = tempdir("root");
+        let p = write(&root, "a.pdf", b"x");
+        let err = load(&[], &[p]).unwrap_err();
+        assert_eq!(err.code(), "pilotwave_worker.path_policy_violation");
+    }
+
+    #[test]
+    fn etc_passwd_is_denied_even_with_root_slash() {
+        // /etc is denied regardless of roots; here roots empty, path policy
+        // rejects before any read.
+        let err = load(&[], &["/etc/passwd".to_owned()]).unwrap_err();
+        assert_eq!(err.code(), "pilotwave_worker.path_policy_violation");
+    }
+
+    #[test]
+    fn missing_file_is_missing_not_policy() {
+        let root = tempdir("miss");
+        let absent = root.join("no-existe.pdf").to_string_lossy().into_owned();
+        let err = load(std::slice::from_ref(&root), &[absent]).unwrap_err();
+        assert_eq!(err.code(), "pilotwave_worker.attachment_missing");
+    }
+
+    #[test]
+    fn relative_path_is_rejected() {
+        let root = tempdir("root");
+        let err = load(std::slice::from_ref(&root), &["relative/a.pdf".to_owned()]).unwrap_err();
+        assert_eq!(err.code(), "pilotwave_worker.path_policy_violation");
+    }
+
+    #[test]
+    fn symlink_component_is_rejected() {
+        let root = tempdir("root");
+        let real_dir = tempdir("realdir");
+        let link_dir = root.join("linked");
+        std::os::unix::fs::symlink(&real_dir, &link_dir).unwrap();
+        let p = real_dir.join("a.pdf");
+        std::fs::write(&p, b"x").unwrap();
+        let path = link_dir.join("a.pdf").to_string_lossy().into_owned();
+        let err = load(std::slice::from_ref(&root), &[path]).unwrap_err();
+        assert_eq!(err.code(), "pilotwave_worker.path_policy_violation");
+    }
+
+    #[test]
+    fn traversal_outside_root_is_rejected() {
+        let root = tempdir("root");
+        let other = tempdir("other");
+        let p = write(&other, "b.pdf", b"x");
+        let traversal = format!(
+            "{}/../{}/b.pdf",
+            root.display(),
+            other.file_name().unwrap().to_string_lossy()
+        );
+        let err = load(std::slice::from_ref(&root), &[traversal]).unwrap_err();
+        assert_eq!(err.code(), "pilotwave_worker.path_policy_violation");
+    }
+
+    #[test]
+    fn real_size_over_cap_is_rejected() {
+        use pilotwave::contract::MAX_FILE_BYTES;
+        let root = tempdir("root");
+        let p = root.join("big.pdf");
+        let f = std::fs::File::create(&p).unwrap();
+        f.set_len(MAX_FILE_BYTES + 1).unwrap();
+        let path = p.to_string_lossy().into_owned();
+        let err = load(std::slice::from_ref(&root), &[path]).unwrap_err();
+        assert_eq!(err.code(), "pilotwave_worker.path_policy_violation");
+    }
 }

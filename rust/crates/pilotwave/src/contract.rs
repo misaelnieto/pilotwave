@@ -23,7 +23,6 @@ pub const STATUS_FAILED: &str = "FAILED";
 
 /// `run_after` value meaning "not deferred" (contract Queue row section).
 pub const RUN_AFTER_SENTINEL: &str = "9999-01-01T00:00:00Z";
-pub const HEARTBEAT_KEY: &str = "pilotwave_worker";
 
 /// Namespaced heartbeat key for a wave queue.
 ///
@@ -83,7 +82,8 @@ pub const TRACEBACK_MAX_BYTES: usize = 4096;
 /// A validated email payload, ready for the sender.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EmailContent {
-    pub to: String,
+    pub to: Vec<String>,
+    pub from_email: Option<String>,
     pub subject: String,
     pub text_body: Option<String>,
     pub html_body: Option<String>,
@@ -153,13 +153,40 @@ pub fn parse_args_kwargs(raw: &str) -> Result<EmailContent, ContractError> {
         .get("kwargs")
         .ok_or_else(|| ContractError::schema("missing kwargs"))?;
 
-    let to = kwargs
-        .get("to")
-        .and_then(Value::as_str)
-        .ok_or_else(|| ContractError::header("missing to"))?;
-    if !is_valid_to(to) {
-        return Err(ContractError::header(format!("invalid to: {to:?}")));
+    // Recipients: support `recipient_list` (array) and legacy `to` (string or array).
+    let recipients_value = kwargs.get("recipient_list").or_else(|| kwargs.get("to"));
+    let to: Vec<String> = match recipients_value {
+        Some(Value::String(s)) => {
+            if !is_valid_to(s) {
+                return Err(ContractError::header(format!("invalid to: {s:?}")));
+            }
+            vec![s.clone()]
+        }
+        Some(Value::Array(arr)) => {
+            if arr.is_empty() {
+                return Err(ContractError::header("recipient_list must not be empty"));
+            }
+            let mut out = Vec::with_capacity(arr.len());
+            for (index, item) in arr.iter().enumerate() {
+                let addr = item.as_str().ok_or_else(|| {
+                    ContractError::header(format!("invalid recipient at {index}"))
+                })?;
+                if !is_valid_to(addr) {
+                    return Err(ContractError::header(format!(
+                        "invalid recipient: {addr:?}"
+                    )));
+                }
+                out.push(addr.to_owned());
+            }
+            out
+        }
+        None => return Err(ContractError::header("missing recipient_list")),
+        Some(_) => return Err(ContractError::header("recipient_list must be an array")),
+    };
+    if to.len() > 100 {
+        return Err(ContractError::header("too many recipients"));
     }
+
     let subject = kwargs
         .get("subject")
         .and_then(Value::as_str)
@@ -168,8 +195,27 @@ pub fn parse_args_kwargs(raw: &str) -> Result<EmailContent, ContractError> {
         return Err(ContractError::header("invalid subject"));
     }
 
-    let text_body = string_field(kwargs, "text_body")?;
-    let html_body = string_field(kwargs, "html_body")?;
+    // from_email: payload sender, optional (fallback to config when absent).
+    let from_email = match kwargs.get("from_email") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(s)) => {
+            if !is_valid_to(s) {
+                return Err(ContractError::header(format!("invalid from_email: {s:?}")));
+            }
+            Some(s.clone())
+        }
+        Some(_) => return Err(ContractError::header("from_email must be a string")),
+    };
+
+    // Body fields: support both contract names and Python task names.
+    let text_body = match string_field(kwargs, "text_body")? {
+        Some(v) => Some(v),
+        None => string_field(kwargs, "message")?,
+    };
+    let html_body = match string_field(kwargs, "html_body")? {
+        Some(v) => Some(v),
+        None => string_field(kwargs, "html_message")?,
+    };
     if text_body.is_none() && html_body.is_none() {
         return Err(ContractError::schema("missing body"));
     }
@@ -181,7 +227,8 @@ pub fn parse_args_kwargs(raw: &str) -> Result<EmailContent, ContractError> {
 
     let (attachment_paths, attachment_sizes) = parse_attachments(kwargs)?;
     Ok(EmailContent {
-        to: to.to_owned(),
+        to,
+        from_email,
         subject: subject.to_owned(),
         text_body,
         html_body,
@@ -279,7 +326,7 @@ mod tests {
     #[test]
     fn contract_examples_parse() {
         let content = parse_args_kwargs(EXAMPLE).expect("email-v1.json must be valid");
-        assert_eq!(content.to, "team@example.com");
+        assert_eq!(content.to, vec!["team@example.com".to_owned()]);
         assert!(content.text_body.is_some() && content.html_body.is_some());
 
         let content = parse_args_kwargs(EXAMPLE_ATTACHMENTS).expect("attachments example is valid");
