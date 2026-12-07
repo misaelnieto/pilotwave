@@ -56,15 +56,17 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BUMP_LEVEL: ${{ inputs.bump_level }}
+          DRY_RUN: ${{ inputs.dry_run }}
         run: |
           BUMP_FLAG=""
-          case "${{ inputs.bump_level }}" in
+          case "$BUMP_LEVEL" in
             major) BUMP_FLAG="--major" ;;
             minor) BUMP_FLAG="--minor" ;;
             patch) BUMP_FLAG="--patch" ;;
           esac
 
-          if [ "${{ inputs.dry_run }}" = "true" ]; then
+          if [ "$DRY_RUN" = "true" ]; then
             echo "DRY RUN — version that would be published:"
             # --print computes the bump without commit, tag or push
             # shellcheck disable=SC2086
