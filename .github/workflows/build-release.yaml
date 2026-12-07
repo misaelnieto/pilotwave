@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       bump_level:
-        description: 'Bump level (auto = from conventional commits)'
+        description: 'Bump level (auto = from conventional commits; current = publish version already in pyproject/Cargo without bump)'
         type: choice
-        options: [auto, major, minor, patch]
+        options: [auto, major, minor, patch, current]
         default: auto
       dry_run:
         description: 'Only print the version without publishing'
@@ -64,15 +64,51 @@ jobs:
             major) BUMP_FLAG="--major" ;;
             minor) BUMP_FLAG="--minor" ;;
             patch) BUMP_FLAG="--patch" ;;
+            current) BUMP_FLAG="CURRENT" ;;
           esac
 
           if [ "$DRY_RUN" = "true" ]; then
-            echo "DRY RUN — version that would be published:"
-            # --print computes the bump without commit, tag or push
-            # shellcheck disable=SC2086
-            uv run semantic-release version $BUMP_FLAG --print
+            if [ "$BUMP_LEVEL" = "current" ]; then
+              VERSION=$(python3 -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")
+              echo "DRY RUN — current version that would be published: $VERSION"
+            else
+              echo "DRY RUN — version that would be published:"
+              # --print computes the bump without commit, tag or push
+              # shellcheck disable=SC2086
+              uv run semantic-release version $BUMP_FLAG --print
+            fi
             echo "version=" >> $GITHUB_OUTPUT
             echo "new_release_published=false" >> $GITHUB_OUTPUT
+            exit 0
+          fi
+
+          if [ "$BUMP_LEVEL" = "current" ]; then
+            PY_VER=$(python3 -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")
+            CARGO_VER=$(python3 -c "import tomllib; print(tomllib.load(open('rust/Cargo.toml','rb'))['workspace']['package']['version'])")
+            if [ "$PY_VER" != "$CARGO_VER" ]; then
+              echo "::error::version drift: pyproject=$PY_VER cargo=$CARGO_VER"
+              exit 1
+            fi
+            VERSION="$PY_VER"
+            TAG="v$VERSION"
+
+            if gh release view "$TAG" >/dev/null 2>&1; then
+              echo "Release $TAG already exists; nothing to publish."
+              echo "version=$VERSION" >> $GITHUB_OUTPUT
+              echo "new_release_published=false" >> $GITHUB_OUTPUT
+              exit 0
+            fi
+
+            if ! git rev-parse "$TAG" >/dev/null 2>&1; then
+              git tag -a "$TAG" -m "Release $VERSION"
+            fi
+            if ! git ls-remote --tags origin "$TAG" | grep -q "refs/tags/$TAG"; then
+              git remote set-url origin "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+              git push origin "$TAG"
+            fi
+
+            echo "version=$VERSION" >> $GITHUB_OUTPUT
+            echo "new_release_published=true" >> $GITHUB_OUTPUT
             exit 0
           fi
 
@@ -199,7 +235,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           ls -la dist/
-          uv run semantic-release publish
+          uv run semantic-release publish --tag "v${{ needs.release.outputs.version }}"
 
   publish-pypi:
     name: Publish release on PyPI

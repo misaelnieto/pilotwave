@@ -62,6 +62,15 @@ No service containers are needed: the tests are DB-free (SQLite for Python,
 Release builds are manual via `.github/workflows/build-release.yaml`: semantic
 release, then a wheel plus an sdist, published to GitHub Releases and PyPI.
 
+`bump_level` supports `auto`, `major`, `minor`, `patch` and `current`:
+- `auto`/`major`/`minor`/`patch` let semantic-release compute (or force) the
+  next version from conventional commits and the last git tag.
+- `current` publishes the version already written in `pyproject.toml` and
+  `rust/Cargo.toml` without bumping: it creates/pushes the `vX.Y.Z` tag if it
+  is missing (unless a GitHub Release already exists for it) and then builds
+  and publishes that version. Use this when the release version has already been
+  committed manually.
+
 ## Adding functionality
 
 Keep the contract tests as the gate: any change to queue columns, status
