@@ -1,0 +1,56 @@
+//! Queue scope (value object).
+//!
+//! Queue + backend + allowlist extracted once and reused in every query.
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QueueScope {
+    pub queue_name: String,
+    pub backend_name: String,
+    pub task_paths: Vec<String>,
+}
+
+impl QueueScope {
+    pub fn new(queue_name: String, backend_name: String, task_paths: Vec<String>) -> Self {
+        Self {
+            queue_name,
+            backend_name,
+            task_paths,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn image_scope_is_separate_from_email() {
+        let scope = QueueScope::new(
+            crate::contract::QUEUE_IMAGE.to_owned(),
+            crate::contract::BACKEND_DEFAULT.to_owned(),
+            vec![crate::contract::TASK_IMAGE_THUMBNAIL.to_owned()],
+        );
+        assert_eq!(scope.queue_name, "pilotwave.image");
+        assert_eq!(scope.backend_name, "pilotwave");
+        assert_eq!(scope.task_paths, ["pilotwave.tasks.image_thumbnail"]);
+        // Distinct from the email scope: reaper/claim can never cross queues.
+        let email = QueueScope::new(
+            crate::contract::QUEUE_EMAIL.to_owned(),
+            crate::contract::BACKEND_DEFAULT.to_owned(),
+            vec![crate::contract::TASK_EMAIL.to_owned()],
+        );
+        assert_ne!(scope, email);
+    }
+
+    #[test]
+    fn new_conserva_cola_backend_y_allowlist() {
+        let scope = QueueScope::new(
+            "pilotwave.email".to_owned(),
+            "default".to_owned(),
+            vec!["pilotwave.tasks.email".to_owned()],
+        );
+        assert_eq!(scope.queue_name, "pilotwave.email");
+        assert_eq!(scope.backend_name, "default");
+        assert_eq!(scope.task_paths, ["pilotwave.tasks.email"]);
+    }
+}

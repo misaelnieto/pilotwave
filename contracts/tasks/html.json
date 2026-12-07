@@ -1,0 +1,46 @@
+{
+  "task_path": "pilotwave.tasks.html",
+  "queue_name": "pilotwave.html",
+  "backend": "pilotwave",
+  "priority": 0,
+  "takes_context": false,
+  "parameters": {
+    "additionalProperties": false,
+    "properties": {
+      "html": {
+        "title": "Html",
+        "type": "string"
+      },
+      "output_path": {
+        "title": "Output Path",
+        "type": "string"
+      },
+      "width": {
+        "default": 1280,
+        "title": "Width",
+        "type": "integer"
+      },
+      "height": {
+        "default": 720,
+        "title": "Height",
+        "type": "integer"
+      },
+      "wait_ms": {
+        "default": 1000,
+        "title": "Wait Ms",
+        "type": "integer"
+      },
+      "timeout_secs": {
+        "default": 30,
+        "title": "Timeout Secs",
+        "type": "integer"
+      }
+    },
+    "required": [
+      "html",
+      "output_path"
+    ],
+    "type": "object",
+    "title": "HtmlKwargs"
+  }
+}

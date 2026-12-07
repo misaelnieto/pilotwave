@@ -4,58 +4,83 @@
 
 - Python 3.14 (managed by `uv`)
 - Django 6.x (installed from `pyproject.toml`)
-- Rust toolchain with `x86_64-unknown-linux-musl`
+- Rust toolchain with the `x86_64-unknown-linux-musl` target
 - Docker with the Compose plugin (development Postgres only)
-- `just`, `uv`, `cargo`
+- `just`, `uv`, `cargo` (and `rustup` to add the musl target)
+- An `obscura` binary on `PATH` (only for the `html` wave)
 
 ## Setup
 
 ```bash
 cp .env.example .env
-just pre-install-check   # optional: verifies host tools
+just pre-install-check   # verifies host tools and .env
 just sync                # uv sync + cargo fetch
 ```
+
+`just sync` installs the Python dev dependencies (including `maturin`) and
+fetches the Rust workspace dependencies.
 
 ## Everyday commands
 
 ```bash
-just dev-up              # start local Postgres
+just dev-up              # start local Postgres only
 just migrate             # apply Pilotwave migrations
-just run-worker          # claim + send one READY task (oneshot)
-just worker-status       # queue counts + daemon + heartbeat
-just is-alive            # liveness probe: one line, exits 0/1/2 (cron keep-alive)
+just demo-up             # start all compose services and run the example app
+just pilotwave-email     # email wave binary (cargo run, example/.env.email)
+just pilotwave-image     # image wave binary (cargo run, example/.env.image)
+just pilotwave-html      # html wave binary (cargo run, example/.env.html)
 just test                # Python + Rust tests
-just lint                # ruff + cargo fmt/clippy (readonly)
+just lint                # ruff + cargo fmt/clippy (read-only)
 just format              # autofix/format both languages
-just build               # wheel with the musl binary
+just build               # wheel with all musl binaries
+just build-install       # build, reinstall, smoke-run --help
 just dev-down            # stop local Postgres
 ```
 
 No command needs a direct `uv`, `cargo`, `maturin` or `docker compose`
 invocation. `just sync`, `just test`, `just lint` and `just build` run
-identically in CI (same recipes, same order).
+identically in CI (same recipes, same order). Run `just --list` for the
+full list, including `audit` and `benchmark`.
+
+## Environment files
+
+- `.env` (repo root): loaded automatically by `just` (`set dotenv-load`);
+  used by `just migrate` and the development Django settings.
+- `example/.env.email`, `example/.env.image`, `example/.env.html`: used by
+  the matching `just pilotwave-*` recipe. They point at the development
+  Postgres and, for email, the Mailcrab SMTP container.
+
+The wave binaries can also be run directly once installed
+(`.venv/bin/pilotwave-email`, `.venv/bin/pilotwave-image`,
+`.venv/bin/pilotwave-html`) or via `cargo run` with
+`--manifest-path rust/crates/pilotwave-<wave>/Cargo.toml`.
 
 ## Local operation
 
 ```bash
-just dev-up              # 1. Postgres up (dev only, never a deploy mechanism)
-just migrate             # 2. apply Pilotwave migrations
-just run-worker          # 3. drain one READY task through the real binary
-just worker-status       # 4. check counts; also shows daemon + heartbeat
-just log                 # 5. tail the daemon log (PILOTWAVE_LOG_FILE)
-just stop                # 6. stop the --bg daemon (idempotent, no DB writes)
+just dev-up                 # 1. Postgres up (dev only, never a deploy mechanism)
+just migrate                # 2. apply Pilotwave migrations
+just pilotwave-email run    # 3. drain one READY email task through the real binary
+just pilotwave-email status # 4. queue counts; also shows daemon + heartbeat
+just pilotwave-email log    # 5. tail the daemon log (PILOTWAVE_LOG_FILE)
+just pilotwave-email stop   # 6. stop the --bg daemon (idempotent, no DB writes)
 ```
 
-Variants (flags are the real `pilotwave-worker` flags, passed through):
+Replace `pilotwave-email` with `pilotwave-image` or `pilotwave-html` (and
+the matching env file) to operate the other waves. The subcommands and
+flags are the real binary's; `just` passes them through:
 
 ```bash
-just run-worker -- --id <UUID>   # drain one specific task
-just run-worker -- --fg          # persistent foreground loop (Ctrl-C stops)
-just run-worker -- --bg          # detached daemon (writes PILOTWAVE_PID_FILE)
-just list -- ready               # ready | running | done | failed
-just list -- failed --limit 10 --offset 0
-just inspect <UUID>              # every column of one queue row
-just log -- -n 50 -f             # last 50 lines, then follow appends
+just pilotwave-email run --id <UUID>   # drain one specific task
+just pilotwave-email run --fg          # persistent foreground loop (Ctrl-C stops)
+just pilotwave-email run --bg          # detached daemon (writes PILOTWAVE_PID_FILE)
+just pilotwave-email list ready        # ready | running | done | failed | orphans
+just pilotwave-email list failed --limit 10 --offset 0
+just pilotwave-email inspect <UUID>    # every column of one queue row
+just pilotwave-email log -n 50 -f      # last 50 lines, then follow appends
+just pilotwave-email is-alive --max-age-secs 360
+just pilotwave-email doctor            # wave preflight checks
+just pilotwave-email stop             # stop the --bg daemon
 ```
 
 `status`, `run`, `list`, `inspect` and `is-alive` need
@@ -64,8 +89,7 @@ just log -- -n 50 -f             # last 50 lines, then follow appends
 the database (`stop` only signals the daemon via `PILOTWAVE_PID_FILE`).
 `inspect --show-pii` prints full PII (recipients, bodies, traceback)
 and is operators-only. Run any binary with `--help`
-(`just` passes it through the same way, e.g. `just log -- --help`) for the
-full flag reference.
+(`just pilotwave-email --help`) for the full flag reference.
 
 ## Operator topics (SSOT in the user guide)
 
@@ -78,9 +102,10 @@ documented for operators in
 one-liner (only exit 1 restarts, never exit 2; lock path arbitrary):
 
 ```cron
-*/5 * * * * set -a && . /etc/pilotwave/worker.env && set +a && flock -n /run/pilotwave/keepalive.lock sh -c 'pilotwave-worker is-alive --max-age-secs 360; [ $? -eq 1 ] && pilotwave-worker run --bg'
+*/5 * * * * set -a && . /etc/pilotwave/worker.env && set +a && flock -n /run/pilotwave/keepalive.lock sh -c 'pilotwave-email is-alive --max-age-secs 360; [ $? -eq 1 ] && pilotwave-email run --bg'
 ```
 
-Dev-only notes: `just dev-up` provides that Mailcrab (`:1025` SMTP,
-`:1080` UI); `just is-alive` and `just run-worker -- --bg` wrap the
-same probe and daemon.
+Dev-only notes: Mailcrab (`:1025` SMTP, `:1080` UI) is started by
+`just demo-up` (or `docker compose up -d`); `just dev-up` starts only
+Postgres. `just pilotwave-email is-alive` and
+`just pilotwave-email run --bg` wrap the same probe and daemon.

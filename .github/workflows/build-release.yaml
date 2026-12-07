@@ -113,7 +113,7 @@ jobs:
         run: |
           EXPECTED="${{ needs.release.outputs.version }}"
           PY_VER=$(python3 -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")
-          CARGO_VER=$(python3 -c "import tomllib; print(tomllib.load(open('rust-worker/Cargo.toml','rb'))['package']['version'])")
+          CARGO_VER=$(python3 -c "import tomllib; print(tomllib.load(open('rust/Cargo.toml','rb'))['workspace']['package']['version'])")
           echo "release=$EXPECTED pyproject=$PY_VER cargo=$CARGO_VER"
           if [ "$PY_VER" != "$EXPECTED" ] || [ "$CARGO_VER" != "$EXPECTED" ]; then
             echo "❌ version drift: pyproject=$PY_VER cargo=$CARGO_VER release=$EXPECTED"
@@ -139,11 +139,13 @@ jobs:
         # Same recipe as `just build`, plus the sdist for PyPI.
         run: |
           uv run maturin build --release \
-            --manifest-path rust-worker/Cargo.toml \
+            --manifest-path rust/crates/pilotwave-bins/Cargo.toml \
             --target x86_64-unknown-linux-musl \
+            --compatibility musllinux_1_2 \
+            --auditwheel check \
             --out dist
           uv run maturin sdist \
-            --manifest-path rust-worker/Cargo.toml \
+            --manifest-path rust/crates/pilotwave-bins/Cargo.toml \
             --out dist
           ls -la dist/
 

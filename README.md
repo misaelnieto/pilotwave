@@ -5,15 +5,15 @@
 
 Pilotwave is a two-part email outbox for Django:
 
-1. **Producer (Python):** your view calls `mail_notification.enqueue(...)`
+1. **Producer (Python):** your view calls `email.enqueue(...)`
    — a single Postgres `INSERT` via `django.tasks` + `django-tasks-db`.
    The request returns immediately, no SMTP in the request cycle.
-2. **Worker (Rust):** the static `pilotwave-worker` binary polls Postgres
+2. **Worker (Rust):** the static `pilotwave-email` binary polls Postgres
    with `FOR UPDATE SKIP LOCKED`, sends via SMTP, marks the row
    `SUCCESSFUL`/`FAILED`, and upserts a heartbeat row.
 
 ```text
-Django view --enqueue--> Postgres --claim--> pilotwave-worker --SMTP--> mail server
+Django view --enqueue--> Postgres --claim--> pilotwave-email --SMTP--> mail server
                                     |                |
                              SUCCESSFUL/FAILED    heartbeat (last_seen + counters)
                                     |                |
@@ -65,13 +65,16 @@ Interested?
 
 ## Limitations (alpha)
 
-> **Status: alpha.** Email-only, API unstable, hardening in
+> **Status: alpha.** Multi-wave (email, image, html), API unstable, hardening in
 > progress.
 
 - **At-least-once delivery.** A crash after send can duplicate a mail.
-  Producers must be idempotent by `reference`. No dedupe table in place yet.
-- **Email-only, Postgres-only.** Only `pilotwave-worker` drains the
-  `pilotwave.email` queue; no Python fallback ships.
+  No worker-side dedupe table exists; producers deduplicate in their
+  own domain if repeats are harmful.
+- **Multi-wave, Postgres-only.** No Python fallback ships: `pilotwave.email`
+  is drained by `pilotwave-email`, `pilotwave.image` by `pilotwave-image`,
+  and `pilotwave.html` by `pilotwave-html` (Obscura external binary, no
+  SMTP). See [ADR-005](docs/02-DECISIONS/005-multi-job-architecture.md).
 - **Polling, not push.** Expect seconds of delay; size limits are
   documented in [02-CONFIGURATION.md](docs/07-USER-GUIDE/02-CONFIGURATION.md),
   SSOT [contracts/CONTRACT.md](contracts/CONTRACT.md).

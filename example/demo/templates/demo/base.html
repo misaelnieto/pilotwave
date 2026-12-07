@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>{% block title %}Pilotwave example{% endblock %}</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@6.0.0-alpha.2/dist/css/bootstrap.min.css" rel="stylesheet" integrity="sha384-MKn5NWVBEuQXJE7TSKSgPUmMiSCmVTfCsR+VSSeQpHnoyJQZZFn/kBn+Ht5jZDPQ" crossorigin="anonymous">
+</head>
+<body>
+  <nav class="navbar lg:navbar-expand bg-1 fg-2">
+    <div class="container-fluid">
+      <a class="navbar-brand" href="{% url 'email' %}">Pilotwave</a>
+      <button class="btn-icon navbar-toggler" type="button" data-bs-toggle="drawer" data-bs-target="#navbarWaves" aria-controls="navbarWaves" aria-label="Toggle navigation">
+        <span class="navbar-toggler-icon" aria-hidden="true"></span>
+      </button>
+      <dialog class="drawer drawer-end" id="navbarWaves" aria-labelledby="navbarWavesLabel">
+        <div class="drawer-header">
+          <h5 class="drawer-title" id="navbarWavesLabel">Waves</h5>
+          <button type="button" class="btn-close" data-bs-dismiss="drawer" aria-label="Close"></button>
+        </div>
+        <div class="drawer-body">
+          <ul class="navbar-nav me-auto">
+            <li class="nav-item">
+              <a class="nav-link {% if active_page == 'email' %}active{% endif %}" {% if active_page == 'email' %}aria-current="page"{% endif %} href="{% url 'email' %}">Email</a>
+            </li>
+            <li class="nav-item">
+              <button class="nav-link {% if active_page == 'image' %}active{% endif %}" type="button" data-bs-toggle="menu" aria-expanded="false">
+                Image
+              </button>
+              <div class="menu">
+                {% for value, label in image_operations %}
+                  <a class="menu-item {% if active_operation == value %}active{% endif %}" {% if active_operation == value %}aria-current="true"{% endif %} href="{% url 'image' op=value %}">{{ label }}</a>
+                {% endfor %}
+              </div>
+            </li>
+            <li class="nav-item">
+              <a class="nav-link {% if active_page == 'html' %}active{% endif %}" {% if active_page == 'html' %}aria-current="page"{% endif %} href="{% url 'html' %}">HTML</a>
+            </li>
+            <li class="nav-item">
+              <a class="nav-link {% if active_page == 'tasks' %}active{% endif %}" {% if active_page == 'tasks' %}aria-current="page"{% endif %} href="{% url 'tasks' %}">Tasks</a>
+            </li>
+          </ul>
+        </div>
+      </dialog>
+    </div>
+  </nav>
+  <main class="container py-4">
+    {% block content %}{% endblock %}
+  </main>
+  <script type="module" src="https://cdn.jsdelivr.net/npm/bootstrap@6.0.0-alpha.2/dist/js/bootstrap.bundle.min.js"></script>
+</body>
+</html>

@@ -1,0 +1,48 @@
+{
+  "task_path": "pilotwave.tasks.image_convert",
+  "queue_name": "pilotwave.image",
+  "backend": "pilotwave",
+  "priority": 0,
+  "takes_context": false,
+  "parameters": {
+    "additionalProperties": false,
+    "properties": {
+      "input_path": {
+        "title": "Input Path",
+        "type": "string"
+      },
+      "output_path": {
+        "title": "Output Path",
+        "type": "string"
+      },
+      "format": {
+        "enum": [
+          "png",
+          "jpeg",
+          "webp"
+        ],
+        "title": "Format",
+        "type": "string"
+      },
+      "quality": {
+        "anyOf": [
+          {
+            "type": "integer"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Quality"
+      }
+    },
+    "required": [
+      "input_path",
+      "output_path",
+      "format"
+    ],
+    "type": "object",
+    "title": "ImageConvertKwargs"
+  }
+}

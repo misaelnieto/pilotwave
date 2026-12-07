@@ -1,0 +1,81 @@
+{
+  "task_path": "pilotwave.tasks.image_thumbnail",
+  "queue_name": "pilotwave.image",
+  "backend": "pilotwave",
+  "priority": 0,
+  "takes_context": false,
+  "parameters": {
+    "additionalProperties": false,
+    "properties": {
+      "input_path": {
+        "title": "Input Path",
+        "type": "string"
+      },
+      "output_path": {
+        "title": "Output Path",
+        "type": "string"
+      },
+      "width": {
+        "title": "Width",
+        "type": "integer"
+      },
+      "height": {
+        "anyOf": [
+          {
+            "type": "integer"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Height"
+      },
+      "fit": {
+        "default": "contain",
+        "enum": [
+          "contain",
+          "cover"
+        ],
+        "title": "Fit",
+        "type": "string"
+      },
+      "format": {
+        "anyOf": [
+          {
+            "enum": [
+              "png",
+              "jpeg",
+              "webp"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Format"
+      },
+      "quality": {
+        "anyOf": [
+          {
+            "type": "integer"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Quality"
+      }
+    },
+    "required": [
+      "input_path",
+      "output_path",
+      "width"
+    ],
+    "type": "object",
+    "title": "ImageThumbnailKwargs"
+  }
+}

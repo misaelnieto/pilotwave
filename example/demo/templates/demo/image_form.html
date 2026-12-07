@@ -1,0 +1,163 @@
+{% extends "demo/base.html" %}
+{% block title %}Image {{ operation_label }} — Pilotwave example{% endblock %}
+{% block content %}
+  <h1 class="mb-3">Image wave — {{ operation_label }}</h1>
+  {% if sent %}<div class="alert theme-success" role="alert"><strong>Enqueued image task ({{ operation }}).</strong></div>{% endif %}
+  <form method="post" class="card card-body vstack gap-3 mb-3" style="max-width: 560px">
+    {% csrf_token %}
+    <div class="field">
+      <label class="form-label" for="input_path">Input path:</label>
+      <input class="form-control font-monospace" id="input_path" name="input_path" type="text" value="{{ sample_input }}" required>
+    </div>
+    <div class="field">
+      <label class="form-label" for="output_path">Output path:</label>
+      <input class="form-control font-monospace" id="output_path" name="output_path" type="text" value="{{ default_image_output }}" required>
+    </div>
+    {% if operation == 'thumbnail' %}
+      <div class="field">
+      <label class="form-label" for="width">Width:</label>
+        <input class="form-control" id="width" name="width" type="number" value="{{ default_image_width }}">
+      </div>
+      <div class="field">
+      <label class="form-label" for="height">Height:</label>
+        <input class="form-control" id="height" name="height" type="number">
+      </div>
+      <div class="field">
+      <label class="form-label" for="fit">Fit:</label>
+        <select class="form-control" id="fit" name="fit">
+          <option value="contain" selected>contain</option>
+          <option value="cover">cover</option>
+        </select>
+      </div>
+      <div class="field">
+      <label class="form-label" for="format">Format:</label>
+        <select class="form-control" id="format" name="format">
+          <option value="">(auto)</option>
+          <option value="png">png</option>
+          <option value="jpeg">jpeg</option>
+          <option value="webp">webp</option>
+        </select>
+      </div>
+      <div class="field">
+      <label class="form-label" for="quality">Quality:</label>
+        <input class="form-control" id="quality" name="quality" type="number">
+      </div>
+    {% elif operation == 'resize' %}
+      <div class="field">
+      <label class="form-label" for="width">Width:</label>
+        <input class="form-control" id="width" name="width" type="number">
+      </div>
+      <div class="field">
+      <label class="form-label" for="height">Height:</label>
+        <input class="form-control" id="height" name="height" type="number">
+      </div>
+      <div class="field">
+      <label class="form-label" for="fit">Fit:</label>
+        <select class="form-control" id="fit" name="fit">
+          <option value="contain" selected>contain</option>
+          <option value="cover">cover</option>
+        </select>
+      </div>
+      <div class="form-field">
+        <input class="check" id="enlarge" name="enlarge" type="checkbox" value="true">
+        <label for="enlarge">Enlarge</label>
+      </div>
+      <div class="field">
+      <label class="form-label" for="format">Format:</label>
+        <select class="form-control" id="format" name="format">
+          <option value="">(auto)</option>
+          <option value="png">png</option>
+          <option value="jpeg">jpeg</option>
+          <option value="webp">webp</option>
+        </select>
+      </div>
+      <div class="field">
+      <label class="form-label" for="quality">Quality:</label>
+        <input class="form-control" id="quality" name="quality" type="number">
+      </div>
+    {% elif operation == 'rotate' %}
+      <div class="field">
+      <label class="form-label" for="degrees">Degrees:</label>
+        <select class="form-control" id="degrees" name="degrees">
+          <option value="90" selected>90</option>
+          <option value="180">180</option>
+          <option value="270">270</option>
+        </select>
+      </div>
+      <div class="field">
+      <label class="form-label" for="format">Format:</label>
+        <select class="form-control" id="format" name="format">
+          <option value="">(auto)</option>
+          <option value="png">png</option>
+          <option value="jpeg">jpeg</option>
+          <option value="webp">webp</option>
+        </select>
+      </div>
+    {% elif operation == 'crop' %}
+      <div class="field">
+      <label class="form-label" for="left">Left:</label>
+        <input class="form-control" id="left" name="left" type="number" value="0">
+      </div>
+      <div class="field">
+      <label class="form-label" for="top">Top:</label>
+        <input class="form-control" id="top" name="top" type="number" value="0">
+      </div>
+      <div class="field">
+      <label class="form-label" for="width">Width:</label>
+        <input class="form-control" id="width" name="width" type="number" value="{{ default_image_width }}">
+      </div>
+      <div class="field">
+      <label class="form-label" for="height">Height:</label>
+        <input class="form-control" id="height" name="height" type="number" value="{{ default_image_width }}">
+      </div>
+      <div class="field">
+      <label class="form-label" for="format">Format:</label>
+        <select class="form-control" id="format" name="format">
+          <option value="">(auto)</option>
+          <option value="png">png</option>
+          <option value="jpeg">jpeg</option>
+          <option value="webp">webp</option>
+        </select>
+      </div>
+    {% elif operation == 'convert' %}
+      <div class="field">
+      <label class="form-label" for="format">Format:</label>
+        <select class="form-control" id="format" name="format">
+          <option value="png" selected>png</option>
+          <option value="jpeg">jpeg</option>
+          <option value="webp">webp</option>
+        </select>
+      </div>
+      <div class="field">
+      <label class="form-label" for="quality">Quality:</label>
+        <input class="form-control" id="quality" name="quality" type="number">
+      </div>
+    {% elif operation == 'optimize' %}
+      <div class="field">
+      <label class="form-label" for="format">Format:</label>
+        <select class="form-control" id="format" name="format">
+          <option value="">(auto)</option>
+          <option value="png">png</option>
+          <option value="jpeg">jpeg</option>
+          <option value="webp">webp</option>
+        </select>
+      </div>
+      <div class="field">
+      <label class="form-label" for="quality">Quality:</label>
+        <input class="form-control" id="quality" name="quality" type="number">
+      </div>
+    {% endif %}
+    <button class="btn-solid theme-primary" type="submit">Enqueue {{ operation_label }}</button>
+  </form>
+  <p class="fg-2">READY depth: <strong>{{ depth }}</strong></div>
+  {% if heartbeat %}
+    <ul class="list-group mb-0" style="max-width: 560px">
+      <li class="list-group-item">key: <code>{{ heartbeat.key }}</code></li>
+      <li class="list-group-item">last_seen: {{ heartbeat.last_seen }}</li>
+      <li class="list-group-item">metadata: <code>{{ heartbeat.metadata }}</code></li>
+    </ul>
+  {% else %}
+    <p>No heartbeat yet for the image wave.</div>
+  {% endif %}
+  {% include "demo/partials/tasks_table.html" %}
+{% endblock %}

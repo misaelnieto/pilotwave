@@ -41,7 +41,6 @@ pre-install-check:
     fi
     if [[ ! -f .env ]]; then
         echo "MISSING .env — copy .env.example to .env and adjust it"
-        missing=1
     else
         echo "OK      .env present"
     fi
@@ -51,7 +50,7 @@ pre-install-check:
 [group("Development")]
 sync:
     uv sync --all-groups
-    cargo fetch --manifest-path rust-worker/Cargo.toml
+    cargo fetch --manifest-path rust/Cargo.toml
 
 # ── Local development ────────────────────────────────────────────────────
 
@@ -60,6 +59,14 @@ sync:
 dev-up:
     docker compose -f compose.yaml up -d db
     until docker compose -f compose.yaml exec -T db pg_isready -U {{ env('LOCAL_DB_USER', 'pilotwave') }} >/dev/null 2>&1; do sleep 1; done
+
+# Run the example demo against the dev Postgres: bring up the DB, migrate
+# the example project, then serve it on http://127.0.0.1:8000/.
+[group("Development")]
+demo-up:
+    docker compose -f compose.yaml up -d
+    uv --directory example run python manage.py migrate
+    uv --directory example run python manage.py runserver
 
 # Stop the development Postgres.
 [group("Development")]
@@ -71,75 +78,40 @@ dev-down:
 migrate:
     uv run python -m django migrate --settings=pilotwave.devsettings
 
-# Drain the queue with the real binary (oneshot by default). Pass-through
-# of `pilotwave-worker run` flags (see `cargo run -q -p pilotwave-worker -- run --help`):
-#   just run-worker                  # claim + send one READY task, then exit
-#   just run-worker -- --id <UUID>   # claim one specific task
-#   just run-worker -- --fg          # persistent foreground loop (SIGTERM/SIGINT)
-#   just run-worker -- --bg          # detached daemon (writes PILOTWAVE_PID_FILE)
 [group("Development")]
-run-worker *args:
-    cargo run --manifest-path rust-worker/Cargo.toml -- run {{ args }}
+pilotwave-email *args:
+    cargo run --manifest-path rust/crates/pilotwave-email/Cargo.toml -- --env example/.env.email {{ args }}
 
-# Show queue counts + daemon + heartbeat (read-only except the heartbeat read).
+# Process images with the wave binary.
 [group("Development")]
-worker-status:
-    cargo run --manifest-path rust-worker/Cargo.toml -- status
+pilotwave-image *args:
+    cargo run --manifest-path rust/crates/pilotwave-image/Cargo.toml -- --env example/.env.image {{ args }}
 
-# Liveness probe for cron keep-alive (ADR-004): exactly one stdout line
-# (`fresh|stale|down|error`), exits 0/1/2. Restart when stale/down:
-#   just is-alive -- --max-age-secs 360 || just run-worker -- --bg
-# Read-only (reader DSN when configured); never kills or starts anything.
+# Process images with the wave binary.
 [group("Development")]
-is-alive *args:
-    cargo run --manifest-path rust-worker/Cargo.toml -- is-alive {{ args }}
-
-# Stop the `--bg` daemon (SIGTERM, then SIGKILL; idempotent; touches no DB).
-[group("Development")]
-stop:
-    cargo run --manifest-path rust-worker/Cargo.toml -- stop
-
-# Tail the daemon log file (PILOTWAVE_LOG_FILE; touches no DB):
-#   just log               # last 10 lines
-#   just log -- -n 50 -f   # last 50 lines, then follow appends
-[group("Development")]
-log *args:
-    cargo run --manifest-path rust-worker/Cargo.toml -- log {{ args }}
-
-# List tasks by state (limit 1-200, offset >= 0):
-#   just list -- ready [--limit 25] [--offset 0]
-# State is one of: ready | running | done | failed.
-[group("Development")]
-list *args:
-    cargo run --manifest-path rust-worker/Cargo.toml -- list {{ args }}
-
-# Show every column of one queue row by UUID (read-only).
-[group("Development")]
-inspect id:
-    cargo run --manifest-path rust-worker/Cargo.toml -- inspect {{ id }}
-
-# ── Quality ──────────────────────────────────────────────────────────────
+pilotwave-html *args:
+    cargo run --manifest-path rust/crates/pilotwave-html/Cargo.toml -- --env example/.env.html {{ args }}
 
 # Lint and format both languages.
 [group("Quality")]
 lint:
     uv run ruff check python tests
     uv run ruff format --check python tests
-    cargo fmt --manifest-path rust-worker/Cargo.toml -- --check
-    cargo clippy --manifest-path rust-worker/Cargo.toml --all-targets -- -D warnings
+    cargo fmt --manifest-path rust/Cargo.toml -- --check
+    cargo clippy --manifest-path rust/Cargo.toml --workspace --all-targets -- -D warnings
 
 # Autofix Python; format Rust.
 [group("Quality")]
 format:
     uv run ruff check --fix python tests
     uv run ruff format python tests
-    cargo fmt --manifest-path rust-worker/Cargo.toml
+    cargo fmt --manifest-path rust/Cargo.toml
 
 # Run Python and Rust tests (identical locally and in CI).
 [group("Quality")]
 test:
     uv run pytest
-    cargo test --manifest-path rust-worker/Cargo.toml
+    cargo test --manifest-path rust/Cargo.toml --workspace
 
 # Audit dependencies (see docs/06-AUDITS/001-owasp-top10-2026-11-23.md):
 # Rust (cargo-audit/cargo-deny), Python (pip-audit via uv) and the
@@ -149,7 +121,7 @@ test:
 [group("Quality")]
 audit:
     echo "== cargo-audit =="
-    cd rust-worker && cargo-audit audit
+    cd rust && cargo-audit audit
     echo "== uv audit (best-effort) =="
     uv audit
 
@@ -168,7 +140,7 @@ benchmark:
 # Build the wheel with the musl Rust binary included.
 [group("Build")]
 build:
-    uv run maturin build --release --manifest-path rust-worker/Cargo.toml --target x86_64-unknown-linux-musl --out dist
+    uv run maturin build --release --manifest-path rust/crates/pilotwave-bins/Cargo.toml --target x86_64-unknown-linux-musl --compatibility musllinux_1_2 --auditwheel check --out dist
 
 # Install the built wheel into the current environment (smoke check).
 # `--help` is intentionally DB-free: it only proves the musl binary installs
@@ -176,5 +148,8 @@ build:
 [group("Build")]
 build-install:
     just build
-    uv pip install --reinstall dist/*.whl
-    pilotwave-worker --help
+    rm -f .venv/bin/pilotwave-*
+    uv pip install --force-reinstall --no-deps dist/*.whl
+    .venv/bin/pilotwave-email --help
+    .venv/bin/pilotwave-html --help
+    .venv/bin/pilotwave-image --help

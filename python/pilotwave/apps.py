@@ -9,3 +9,6 @@ class PilotwaveConfig(AppConfig):
     label = 'pilotwave'
     verbose_name = 'Pilotwave'
     version = __version__
+
+    def ready(self) -> None:
+        from pilotwave import checks  # noqa: F401  (register system checks)

@@ -1,0 +1,47 @@
+{% extends "demo/base.html" %}
+{% block title %}HTML wave — Pilotwave example{% endblock %}
+{% block content %}
+  <h1 class="mb-3">HTML wave</h1>
+  {% if sent %}<div class="alert theme-success" role="alert"><strong>Enqueued html task.</strong></div>{% endif %}
+  <form method="post" class="card card-body vstack gap-3 mb-3" style="max-width: 560px">
+    {% csrf_token %}
+    <div class="field">
+      <label class="form-label" for="html">HTML</label>
+      <textarea class="form-control font-monospace" id="html" name="html" rows="4">{{ default_html }}</textarea>
+    </div>
+    <div class="field">
+      <label class="form-label" for="html_output_path">Output path</label>
+      <input class="form-control font-monospace" id="html_output_path" name="html_output_path" type="text" value="{{ default_html_output }}" required>
+    </div>
+    <div class="field">
+      <label class="form-label" for="width">Width</label>
+      <input class="form-control" id="width" name="width" type="number" min="1" value="{{ default_html_width }}">
+    </div>
+    <div class="field">
+      <label class="form-label" for="height">Height</label>
+      <input class="form-control" id="height" name="height" type="number" min="1" value="{{ default_html_height }}">
+    </div>
+    <div class="field">
+      <label class="form-label" for="wait_ms">Wait (ms)</label>
+      <input class="form-control" id="wait_ms" name="wait_ms" type="number" min="1" value="{{ default_html_wait_ms }}">
+    </div>
+    <div class="field">
+      <label class="form-label" for="timeout_secs">Timeout (secs)</label>
+      <input class="form-control" id="timeout_secs" name="timeout_secs" type="number" min="1" value="{{ default_html_timeout_secs }}">
+    </div>
+    <div>
+      <button class="btn-solid theme-primary" type="submit">Enqueue test html</button>
+    </div>
+  </form>
+  <p class="fg-2">READY depth: <strong>{{ depth }}</strong></p>
+  {% if heartbeat %}
+    <ul class="list-group mb-0" style="max-width: 560px">
+      <li class="list-group-item">key: <code>{{ heartbeat.key }}</code></li>
+      <li class="list-group-item">last_seen: {{ heartbeat.last_seen }}</li>
+      <li class="list-group-item">metadata: <code>{{ heartbeat.metadata }}</code></li>
+    </ul>
+  {% else %}
+    <p class="fg-3 fst-italic">No heartbeat yet for the html wave.</p>
+  {% endif %}
+  {% include "demo/partials/tasks_table.html" %}
+{% endblock %}

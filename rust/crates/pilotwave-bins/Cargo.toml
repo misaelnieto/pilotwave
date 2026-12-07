@@ -1,0 +1,32 @@
+[package]
+name = "pilotwave-bins"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Aggregator crate shipping all pilotwave wave binaries"
+
+[[bin]]
+name = "pilotwave-email"
+path = "../pilotwave-email/src/main.rs"
+
+[[bin]]
+name = "pilotwave-image"
+path = "../pilotwave-image/src/main.rs"
+
+[[bin]]
+name = "pilotwave-html"
+path = "../pilotwave-html/src/main.rs"
+
+[dependencies]
+pilotwave.workspace = true
+lettre.workspace = true
+image.workspace = true
+image-webp = "0.2.5"
+serde_json.workspace = true
+clap.workspace = true
+tokio.workspace = true
+libc.workspace = true
+rich_rust.workspace = true

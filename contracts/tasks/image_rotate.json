@@ -1,0 +1,53 @@
+{
+  "task_path": "pilotwave.tasks.image_rotate",
+  "queue_name": "pilotwave.image",
+  "backend": "pilotwave",
+  "priority": 0,
+  "takes_context": false,
+  "parameters": {
+    "additionalProperties": false,
+    "properties": {
+      "input_path": {
+        "title": "Input Path",
+        "type": "string"
+      },
+      "output_path": {
+        "title": "Output Path",
+        "type": "string"
+      },
+      "degrees": {
+        "enum": [
+          90,
+          180,
+          270
+        ],
+        "title": "Degrees",
+        "type": "integer"
+      },
+      "format": {
+        "anyOf": [
+          {
+            "enum": [
+              "png",
+              "jpeg",
+              "webp"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Format"
+      }
+    },
+    "required": [
+      "input_path",
+      "output_path",
+      "degrees"
+    ],
+    "type": "object",
+    "title": "ImageRotateKwargs"
+  }
+}

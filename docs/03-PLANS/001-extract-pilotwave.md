@@ -41,13 +41,13 @@ up:
 - [x] 7.2 Python side, contract-driven. Files: `python/`, `tests/`.
   Adjusted to the contract: `schema` key ignored everywhere (P-6), no
   host-app imports, no fallback sender (P-5 decision).
-- [x] 7.3 Rust persistence core. Files: `rust-worker/src/db/**`,
-  `rust-worker/src/contract.rs`, `rust-worker/Cargo.toml`. Ported the queue
+- [x] 7.3 Rust persistence core. Files: `rust/src/db/**`,
+  `rust/src/contract.rs`, `rust/Cargo.toml`. Ported the queue
   access layer and wired the real dependencies. Must compile with
   `cargo check`.
 - [x] 7.4 Rust execution + CLI. Files: `mailer.rs`, `attachments.rs`,
   `retry.rs`, `heartbeat.rs`, `worker.rs`, `daemon.rs`, `cli.rs`, `log.rs`,
-  `logging.rs`, `proc.rs`, `config.rs`, `main.rs` in `rust-worker/src/`.
+  `logging.rs`, `proc.rs`, `config.rs`, `main.rs` in `rust/src/`.
 - [x] 7.5 Adversarial review of plan + P-1..P-6. Markdown only (`docs/`,
   `contracts/CONTRACT.md`). No code changes. Verdicts recorded in
   `docs/02-DECISIONS/002-pending-decisions.md` and `contracts/CONTRACT.md`:
@@ -68,8 +68,8 @@ up:
   `just build` (done 2026-11-20: 60 Python + 75 Rust green, manylinux1
   x86_64 wheel with static musl binary). Note: the early `contract`/`check`
   subcommands never shipped (real CLI: status/run/list/inspect/stop/log);
-  verification = `pilotwave-worker --help` (exit 0) + `contract.rs` tests
-  reading `contracts/payloads/email-v1.json`.
+  verification = `pilotwave-email --help` (exit 0) + `contract.rs` tests
+  reading the inline email example in `contract.rs`.
 - [x] 8. Confirm the pending decisions (P-1 to P-6) -- all
   `decided` 2026-11-21 (P-4 at-least-once, dedupe deferred to roadmap R-0;
   P-5 fallback eliminated, Rust worker only).

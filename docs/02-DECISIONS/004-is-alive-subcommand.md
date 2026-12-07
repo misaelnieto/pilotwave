@@ -29,7 +29,7 @@ freshness codified in `heartbeat.rs` (90 s).
 
 New top-level, strictly read-only subcommand:
 
-    pilotwave-worker is-alive [--max-age-secs N]   (default N = 90)
+    pilotwave-email is-alive [--max-age-secs N]   (default N = 90)
 
 Contract:
 
@@ -72,7 +72,7 @@ Contract:
 ## Consequences
 
 - Client keep-alive scripts become a one-liner
-  (`pilotwave-worker is-alive --max-age-secs 360 || run --bg`);
+  (`pilotwave-email is-alive --max-age-secs 360 || run --bg`);
   thresholds stay in client scripts, where policy
   belongs.
 - New surface: clap help entry, unit + CLI tests, and mandatory

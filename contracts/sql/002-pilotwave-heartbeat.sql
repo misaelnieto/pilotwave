@@ -12,6 +12,6 @@ CREATE TABLE IF NOT EXISTS pilotwave_heartbeat (
 -- (NOW()), never by the worker clock:
 --
 --   INSERT INTO pilotwave_heartbeat (key, last_seen, metadata)
---   VALUES ('pilotwave_worker', NOW(), $1::jsonb)
+--   VALUES ('pilotwave.email', NOW(), $1::jsonb)  -- or pilotwave.image / pilotwave.html
 --   ON CONFLICT (key) DO UPDATE
 --   SET last_seen = NOW(), metadata = EXCLUDED.metadata;

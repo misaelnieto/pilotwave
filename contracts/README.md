@@ -1,7 +1,8 @@
 # Contracts
 
 This directory is the **single source of truth for the boundary between Django
-and `pilotwave-worker`**. Both sides depend on it; neither side may invent
+and the wave binaries (`pilotwave-email`, `pilotwave-image`,
+`pilotwave-html`)**. Both sides depend on it; neither side may invent
 columns, status literals or payload keys that are not written here.
 
 ## Layout
@@ -11,8 +12,8 @@ columns, status literals or payload keys that are not written here.
 | [`CONTRACT.md`](CONTRACT.md)               | Version, invariants, pending decisions                           |
 | [`sql/001-django-tasks-db-0.13.sql`](sql/001-django-tasks-db-0.13.sql) | Reference DDL mirroring `django-tasks-db==0.13.0` (read-only copy) |
 | [`sql/002-pilotwave-heartbeat.sql`](sql/002-pilotwave-heartbeat.sql) | DDL of the one table Pilotwave owns                               |
-| [`payloads/email-v1.json`](payloads/email-v1.json) | Minimal `schema: 1` email payload                         |
-| [`payloads/email-v1-attachments.json`](payloads/email-v1-attachments.json) | Email payload with declared attachments                     |
+
+Payload examples were removed; SSOT for task payloads is now `contracts/tasks/`.
 
 ## Rules
 

@@ -2,6 +2,31 @@
 
 <!-- version list -->
 
+## v0.5.0
+
+### Features
+
+- **Multi-wave (email, image, html).** Wave binaries `pilotwave-email`,
+  `pilotwave-image`, `pilotwave-html` drain `pilotwave.email`,
+  `pilotwave.image`, `pilotwave.html` respectively. No SMTP for image/html.
+  `pilotwave.email` is unchanged (P-5 extended, not reopened; no Python
+  fallback).
+- Rust: `pilotwave-html` renders producer-supplied HTML to PNG via an
+  external Obscura child process (`PILOTWAVE_OBSCURA_BIN`,
+  `PILOTWAVE_OBSCURA_OUTPUT_ROOTS`); `pilotwave-image` processes existing
+  image files. Obscura is an external binary, not linked or compiled by the
+  wave binaries.
+- Python producers `pilotwave.tasks.html` and `pilotwave.tasks.image_*`
+  (+ tests).
+- Claim/reaper scope (`queue_name`, `task_path`, `backend_name`) applies per
+  wave; reaper + claim verified not to cross queues; heartbeat keys are per-wave (no legacy pilotwave_worker key);
+  `queue_depth_seen` in-scope.
+- Contract: `contracts/CONTRACT.md`, per-task payload fixtures under
+  `contracts/tasks/`.
+- Docs: `.env.example`, `docs/`, new ADR `docs/02-DECISIONS/005-multi-job-architecture.md`.
+- Version bump `0.4.0` -> `0.5.0`. Release prepared in `dist/`; **not**
+  published to PyPI.
+
 ## v0.4.0 (2026-11-27)
 
 ### Bug Fixes
