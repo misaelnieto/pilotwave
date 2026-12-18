@@ -12,7 +12,8 @@ collects what differs from the Unix workflow; setup basics are shared with
 | `run --fg`, `status`, `is-alive`, `stop` | Supported |
 | Pidfile/lock, path policy, atomic writes, process metrics | Supported |
 | `run --bg` (detached daemon) | Not supported yet (issue #17); fails with a clear message |
-| Python test suite (`pytest`) | 5 known failures, see [Tests](#tests) |
+| Python test suite (`pytest`) | Passes; the 2 symlink tests skip without Developer Mode, see [Tests](#tests) |
+| `just build`, `just build-install`, `just build-release-windows` | Supported; CI runs `build-install` (which depends on `build`) and `build-release-windows` on `windows-latest` |
 | Benchmark (`just benchmark`) | Pending (issue #28); the script is POSIX shell |
 
 ## Toolchain
@@ -39,9 +40,10 @@ set shell := ["powershell.exe", "-NoLogo", "-Command"]
 ```
 
 The same `just` recipes work, but write paths the Windows way
-(`.venv\Scripts`, `C:\...`). Two recipes are still Unix-shaped and do not
-work on Windows as-is: `just benchmark` (POSIX shell, issue #28) and
-`just build-install` (it uses `rm` and `.venv/bin/...`).
+(`.venv\Scripts`, `C:\...`). OS-specific helper recipes have
+`[unix]`/`[windows]` variants, so recipes such as `just build-install` work
+on both hosts. The only remaining Unix-only recipe is `just benchmark`
+(POSIX shell, issue #28).
 
 ## Setup
 
@@ -68,17 +70,17 @@ choose the target explicitly:
 
 ## Tests
 
-`just test` runs both suites:
+`just test` runs both suites, and CI runs the same recipe on
+`windows-latest`:
 
 - Rust: `cargo test --workspace` passes on Windows.
-- Python: `pytest` has 5 known failures on Windows, not yet fixed:
-  benchmark tests that assume POSIX path separators, symlink tests that
-  need a privilege, and one test expecting a `..`-based error message.
+- Python: `pytest` passes on Windows. Two symlink tests skip when the host
+  cannot create symlinks.
 
 Troubleshooting: the symlink tests need Developer Mode (Settings > System >
-For developers) or the `SeCreateSymbolicLinkPrivilege`. Without it they fail
-with `WinError 1314` ("A required privilege is not held by the client"), and
-that failure is expected, not a regression.
+For developers) or the `SeCreateSymbolicLinkPrivilege`. Without it they are
+skipped with `WinError 1314` ("A required privilege is not held by the
+client") as the reason, not reported as failures.
 
 ## Running the worker
 

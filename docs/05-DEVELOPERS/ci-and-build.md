@@ -1,8 +1,8 @@
 # CI and Build
 
 CI runs the same recipes as local development (`pre-install-check`, `lint`,
-`sync`, `test`), on Ubuntu. On Windows the Rust suite passes but the Python
-suite has known failures, see [windows.md](windows.md).
+`sync`, `test`) on Ubuntu and Windows, plus the Windows build and binary
+smoke checks, see [windows.md](windows.md).
 
 ## Build
 
@@ -30,14 +30,16 @@ installs both the Django app and the executables.
 > work with the host toolchain on Linux and Windows.
 
 `just build-install` runs the same build, reinstalls the wheel into the
-current `.venv`, and runs `--help` for all three binaries as a smoke check
-(Unix-shaped for now: it uses `rm` and `.venv/bin`).
+current `.venv`, and runs `--help` for all three binaries as a smoke check.
+Its OS-specific helper recipes have `[unix]`/`[windows]` variants, so
+`just build-install` works on both hosts.
 
 ## Target
 
-There is no global target override. `rust/.cargo/config.toml` only carries
-per-target settings (for example the musl target section); the build
-commands pass `--target` when they want musl or gnu.
+There is no global target override: plain `cargo` commands build for the
+host (issue #8). `rust/.cargo/config.toml` only carries per-target settings
+(for example the musl target section); the build commands pass `--target`
+when they want musl or gnu.
 
 The target matrix is x86_64 only: Linux musl, Linux gnu and Windows MSVC.
 Musl gives maximum compatibility with the glibc variants found on shared
@@ -59,8 +61,9 @@ notes are in [windows.md](windows.md).
 
 ## CI
 
-`.github/workflows/ci.yml` installs the same tools, then runs the same
-recipes in the same order as local development:
+`.github/workflows/ci.yml` runs one `check` job on a matrix of
+`ubuntu-latest` and `windows-latest`. Both install `just` and `uv`, then run
+the same recipes in the same order as local development:
 
 ```bash
 just pre-install-check
@@ -69,8 +72,19 @@ just sync
 just test
 ```
 
+OS-specific setup is conditional:
+
+- **Linux** installs `musl-tools` and the `x86_64-unknown-linux-musl` Rust
+  target, and creates `.env` with `cp`.
+- **Windows** uses the host MSVC toolchain, creates `.env` with PowerShell
+  (`Copy-Item .env.example .env`), and additionally runs
+  `just build-install` (host wheel plus a `--help` smoke run of the three
+  executables) and `just build-release-windows`.
+
 No service containers are needed: the tests are DB-free (SQLite for Python,
-`include_str!` fixtures + unit tests for Rust).
+`include_str!` fixtures + unit tests for Rust). There are no Postgres
+integration tests yet; when they exist, their Windows runner setup will need
+its own decision.
 
 Release builds are manual via `.github/workflows/build-release.yaml`: semantic
 release, then a wheel plus an sdist, published to GitHub Releases and PyPI.
