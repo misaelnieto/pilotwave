@@ -1,0 +1,4 @@
+# Normalize every text file to LF, in the repository and in the working tree,
+# on every platform (Windows included). Binary files are detected and left
+# untouched by text=auto.
+* text=auto eol=lf
