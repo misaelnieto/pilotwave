@@ -7,8 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
 
+- CI now runs the `check` job on a matrix of `ubuntu-latest` and
+  `windows-latest`. Linux keeps the musl tools/target and creates `.env`
+  with `cp`; Windows uses the host MSVC toolchain, creates `.env` with
+  PowerShell, and additionally builds and smoke-tests the three wave
+  executables (`just build-install`, `just build-release-windows`).
+- CI disables Cargo incremental compilation (`CARGO_INCREMENTAL=0`) and
+  overwrites `.env` idempotently on Windows.
 
+### Fixed
+
+- Windows developer documentation: the Python suite passes on Windows
+  (two symlink tests skip without Developer Mode), `just build-install`
+  works, and the target docs reflect that there is no global Cargo target
+  override (#8).
 
 ## v1.0.0 (2026-12-07)
 

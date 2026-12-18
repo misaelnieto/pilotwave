@@ -10,20 +10,38 @@ permissions:
 
 jobs:
   check:
-    runs-on: ubuntu-latest
+    name: Check (${{ matrix.os }})
+    env:
+      # CI never reuses incremental artifacts between runs; generating them
+      # only costs disk and time (especially on the Windows runner).
+      CARGO_INCREMENTAL: "0"
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
 
       - name: Install musl tools
+        if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y musl-tools
 
-      - name: Install Rust toolchain (musl target)
+      - name: Install Rust toolchain (Linux + musl target)
+        if: runner.os == 'Linux'
         uses: actions-rust-lang/setup-rust-toolchain@v2
         with:
           toolchain: stable
           target: x86_64-unknown-linux-musl
+          components: rustfmt, clippy
+
+      - name: Install Rust toolchain (Windows, host MSVC target)
+        if: runner.os == 'Windows'
+        uses: actions-rust-lang/setup-rust-toolchain@v2
+        with:
+          toolchain: stable
           components: rustfmt, clippy
 
       - name: Install just
@@ -34,8 +52,14 @@ jobs:
         with:
             activate-environment: true
 
-      - name: Setup .env for CI
+      - name: Setup .env for CI (Linux)
+        if: runner.os == 'Linux'
         run: cp .env.example .env
+
+      - name: Setup .env for CI (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: Copy-Item .env.example .env -Force
 
       - name: Prerequisites
         run: just pre-install-check
@@ -48,3 +72,13 @@ jobs:
 
       - name: Test
         run: just test
+
+      # Host wheel plus a `--help` smoke run of the three wave executables.
+      - name: Build host wheel and smoke-test binaries (Windows)
+        if: runner.os == 'Windows'
+        run: just build-install
+
+      # The release artifact for Windows, built on the platform that ships it.
+      - name: Build release wheel (Windows)
+        if: runner.os == 'Windows'
+        run: just build-release-windows
