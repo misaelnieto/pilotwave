@@ -167,7 +167,7 @@ fn transient(detail: String) -> TaskError {
 fn reject_symlink_components(path: &Path) -> Result<(), TaskError> {
     for ancestor in path.ancestors() {
         match fs::symlink_metadata(ancestor) {
-            Ok(meta) if meta.file_type().is_symlink() => {
+            Ok(meta) if pilotwave::fsutil::is_link_like(&meta) => {
                 return Err(permanent(
                     FAILURE_PATH_POLICY,
                     format!("symlink component: {}", ancestor.display()),
@@ -212,13 +212,17 @@ fn resolve_input_path(roots: &[PathBuf], raw: &str) -> Result<PathBuf, TaskError
     reject_symlink_components(path)?;
     let canon = fs::canonicalize(path)
         .map_err(|err| permanent(FAILURE_PATH_POLICY, format!("cannot resolve input: {err}")))?;
-    for prefix in ["/proc", "/sys", "/dev", "/etc"] {
-        if canon == Path::new(prefix) || canon.starts_with(format!("{prefix}/")) {
-            return Err(permanent(
-                FAILURE_PATH_POLICY,
-                format!("system path denied: {}", canon.display()),
-            ));
-        }
+    if let Some(reason) = pilotwave::fsutil::windows_unsafe_component(&canon) {
+        return Err(permanent(
+            FAILURE_PATH_POLICY,
+            format!("input_path unsafe: {reason}"),
+        ));
+    }
+    if pilotwave::fsutil::is_denied_system_path(&canon) {
+        return Err(permanent(
+            FAILURE_PATH_POLICY,
+            format!("system path denied: {}", canon.display()),
+        ));
     }
     let canon_roots: Vec<PathBuf> = roots
         .iter()
@@ -230,7 +234,10 @@ fn resolve_input_path(roots: &[PathBuf], raw: &str) -> Result<PathBuf, TaskError
             "no read roots configured (fail closed)".into(),
         ));
     }
-    if !canon_roots.iter().any(|r| canon.starts_with(r)) {
+    if !canon_roots
+        .iter()
+        .any(|r| pilotwave::fsutil::path_within(&canon, r))
+    {
         return Err(permanent(
             FAILURE_PATH_POLICY,
             format!("input outside read roots: {raw}"),
@@ -282,13 +289,11 @@ fn resolve_output_path(roots: &[PathBuf], raw: &str) -> Result<PathBuf, TaskErro
             format!("cannot resolve output parent: {err}"),
         )
     })?;
-    for prefix in ["/proc", "/sys", "/dev", "/etc"] {
-        if canon_parent == Path::new(prefix) || canon_parent.starts_with(format!("{prefix}/")) {
-            return Err(permanent(
-                FAILURE_PATH_POLICY,
-                format!("system path denied: {}", canon_parent.display()),
-            ));
-        }
+    if pilotwave::fsutil::is_denied_system_path(&canon_parent) {
+        return Err(permanent(
+            FAILURE_PATH_POLICY,
+            format!("system path denied: {}", canon_parent.display()),
+        ));
     }
     let canon_roots: Vec<PathBuf> = roots
         .iter()
@@ -300,15 +305,24 @@ fn resolve_output_path(roots: &[PathBuf], raw: &str) -> Result<PathBuf, TaskErro
             "no write roots configured (fail closed)".into(),
         ));
     }
-    if !canon_roots.iter().any(|r| canon_parent.starts_with(r)) {
+    if !canon_roots
+        .iter()
+        .any(|r| pilotwave::fsutil::path_within(&canon_parent, r))
+    {
         return Err(permanent(
             FAILURE_PATH_POLICY,
             format!("output outside write roots: {raw}"),
         ));
     }
     let out = canon_parent.join(file_name);
+    if let Some(reason) = pilotwave::fsutil::windows_unsafe_component(&out) {
+        return Err(permanent(
+            FAILURE_PATH_POLICY,
+            format!("output_path unsafe: {reason}"),
+        ));
+    }
     match fs::symlink_metadata(&out) {
-        Ok(meta) if meta.file_type().is_symlink() => {
+        Ok(meta) if pilotwave::fsutil::is_link_like(&meta) => {
             return Err(permanent(
                 FAILURE_PATH_POLICY,
                 format!("output is a symlink: {raw}"),
@@ -660,7 +674,7 @@ fn write_atomic(path: &Path, bytes: &[u8], task_id: &str) -> Result<(), TaskErro
         let _ = fs::remove_file(&tmp);
         transient(format!("write temp: {e}"))
     })?;
-    fs::rename(&tmp, path).map_err(|e| {
+    pilotwave::fsutil::rename_replace(&tmp, path).map_err(|e| {
         let _ = fs::remove_file(&tmp);
         transient(format!("rename output: {e}"))
     })?;
@@ -681,6 +695,12 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("pw-img-{}-{tag}-{nanos}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    /// Path ready to be embedded in a JSON string literal: Windows
+    /// backslashes must be escaped (on Unix this is a no-op).
+    fn json_path(path: &Path) -> String {
+        path.to_string_lossy().replace('\\', "\\\\")
     }
 
     fn make_png(path: &Path, w: u32, h: u32) {
@@ -708,8 +728,8 @@ mod tests {
         let config = base_config(&dir);
         let raw = format!(
             r#"{{"args":[],"kwargs":{{"input_path":"{}","output_path":"{}","width":4}}}}"#,
-            input.display(),
-            output.display()
+            json_path(&input),
+            json_path(&output)
         );
         let job = parse_job(TASK_IMAGE_RESIZE, &raw).unwrap();
         process_job(&config, &job, "t").unwrap();
@@ -727,8 +747,8 @@ mod tests {
         let config = base_config(&dir);
         let raw = format!(
             r#"{{"args":[],"kwargs":{{"input_path":"{}","output_path":"{}","width":4,"height":4,"fit":"cover"}}}}"#,
-            input.display(),
-            output.display()
+            json_path(&input),
+            json_path(&output)
         );
         let job = parse_job(TASK_IMAGE_THUMBNAIL, &raw).unwrap();
         process_job(&config, &job, "t").unwrap();
@@ -746,8 +766,8 @@ mod tests {
         let config = base_config(&dir);
         let raw = format!(
             r#"{{"args":[],"kwargs":{{"input_path":"{}","output_path":"{}","degrees":90}}}}"#,
-            input.display(),
-            output.display()
+            json_path(&input),
+            json_path(&output)
         );
         let job = parse_job(TASK_IMAGE_ROTATE, &raw).unwrap();
         process_job(&config, &job, "t").unwrap();
@@ -765,8 +785,8 @@ mod tests {
         let config = base_config(&dir);
         let raw = format!(
             r#"{{"args":[],"kwargs":{{"input_path":"{}","output_path":"{}","left":2,"top":2,"width":5,"height":1}}}}"#,
-            input.display(),
-            output.display()
+            json_path(&input),
+            json_path(&output)
         );
         let job = parse_job(TASK_IMAGE_CROP, &raw).unwrap();
         let err = process_job(&config, &job, "t").unwrap_err();
@@ -782,8 +802,8 @@ mod tests {
         let config = base_config(&dir);
         let raw = format!(
             r#"{{"args":[],"kwargs":{{"input_path":"{}","output_path":"{}","format":"jpeg"}}}}"#,
-            input.display(),
-            output.display()
+            json_path(&input),
+            json_path(&output)
         );
         let job = parse_job(TASK_IMAGE_CONVERT, &raw).unwrap();
         let err = process_job(&config, &job, "t").unwrap_err();
@@ -800,8 +820,8 @@ mod tests {
         let config = base_config(&dir);
         let raw = format!(
             r#"{{"args":[],"kwargs":{{"input_path":"{}","output_path":"{}","width":1}}}}"#,
-            input.display(),
-            output.display()
+            json_path(&input),
+            json_path(&output)
         );
         let job = parse_job(TASK_IMAGE_RESIZE, &raw).unwrap();
         let err = process_job(&config, &job, "t").unwrap_err();
@@ -817,12 +837,28 @@ mod tests {
         let config = base_config(&dir);
         let raw = format!(
             r#"{{"args":[],"kwargs":{{"input_path":"{}","output_path":"{}"}}}}"#,
-            input.display(),
-            output.display()
+            json_path(&input),
+            json_path(&output)
         );
         let job = parse_job(TASK_IMAGE_OPTIMIZE, &raw).unwrap();
         process_job(&config, &job, "t").unwrap();
         let out = image::open(&output).unwrap();
         assert_eq!(out.width(), 4);
+    }
+
+    /// Windows fixture: reserved device names and ADS separators are
+    /// rejected by the output policy before any write.
+    #[cfg(windows)]
+    #[test]
+    fn output_policy_rechaza_nombres_reservados_en_windows() {
+        let dir = tempdir("reserved");
+        for name in ["CON.png", "nul.png", "x.png:stream"] {
+            let raw = dir.join(name).to_string_lossy().into_owned();
+            let err = resolve_output_path(std::slice::from_ref(&dir), &raw).unwrap_err();
+            assert!(
+                matches!(err, TaskError::Permanent { .. }),
+                "{name}: {err:?}"
+            );
+        }
     }
 }

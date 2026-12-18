@@ -8,7 +8,7 @@ Pilotwave is a two-part email outbox for Django:
 1. **Producer (Python):** your view calls `email.enqueue(...)`
    — a single Postgres `INSERT` via `django.tasks` + `django-tasks-db`.
    The request returns immediately, no SMTP in the request cycle.
-2. **Worker (Rust):** the static `pilotwave-email` binary polls Postgres
+2. **Worker (Rust):** the `pilotwave-email` binary polls Postgres
    with `FOR UPDATE SKIP LOCKED`, sends via SMTP, marks the row
    `SUCCESSFUL`/`FAILED`, and upserts a heartbeat row.
 
@@ -30,7 +30,7 @@ Nginx** and little else:
   Django RSS just to poll — typically 80–180 MB.
 - Redis needs its own daemon and memory (~100 MB growth triggered the
   OOM-killer on our shared host), plus backup and monitoring.
-- Pilotwave replaces both with one ~5 MB static binary that speaks
+- Pilotwave replaces both with one ~5 MB binary that speaks
   Postgres and SMTP directly.
 
 Measured in this repo: the release worker holds ≈10x less RSS than a
@@ -75,6 +75,12 @@ Interested?
   is drained by `pilotwave-email`, `pilotwave.image` by `pilotwave-image`,
   and `pilotwave.html` by `pilotwave-html` (Obscura external binary, no
   SMTP). See [ADR-005](docs/02-DECISIONS/005-multi-job-architecture.md).
+- **x86_64 only: Linux (musl and gnu) and Windows (MSVC).** The musl wheel
+  ships static binaries; macOS is not in the target matrix. On Windows the
+  Rust core builds and `run --fg`, `status`, `is-alive`, `stop`, the
+  pidfile/lock and the path policy work, but `run --bg` is not supported yet
+  ([issue #17](https://github.com/misaelnieto/pilotwave/issues/17)).
+  Development notes: [windows.md](docs/05-DEVELOPERS/windows.md).
 - **Polling, not push.** Expect seconds of delay; size limits are
   documented in [02-CONFIGURATION.md](docs/07-USER-GUIDE/02-CONFIGURATION.md),
   SSOT [contracts/CONTRACT.md](contracts/CONTRACT.md).

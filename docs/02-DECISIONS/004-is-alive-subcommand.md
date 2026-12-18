@@ -21,7 +21,7 @@ What is missing is a machine-readable liveness signal.
 Assumptions: keep-alive every 5 min, single instance via the `--bg` PID lock,
 restart threshold ~360 s (one full interval + margin), alert threshold
 90-120 s. The building blocks already exist: `daemon::check()`
-(lock + `kill -0` + cmdline identity, never stale), idempotent
+(lock + `kill -0` + `argv[0]` wave-binary identity, never stale), idempotent
 `run --bg` (already-running is a no-op exit 0), and heartbeat
 freshness codified in `heartbeat.rs` (90 s).
 

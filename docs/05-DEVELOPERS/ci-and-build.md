@@ -1,39 +1,52 @@
 # CI and Build
 
-`just test` and `just build` are the same commands locally and in CI.
+CI runs the same recipes as local development (`pre-install-check`, `lint`,
+`sync`, `test`), on Ubuntu. On Windows the Rust suite passes but the Python
+suite has known failures, see [windows.md](windows.md).
 
 ## Build
 
-`just build` runs:
+`just build` builds for the host platform:
 
 ```bash
-uv run maturin build --release --manifest-path rust/crates/pilotwave-bins/Cargo.toml \
-  --target x86_64-unknown-linux-musl --out dist
+uv run maturin build --manifest-path rust/crates/pilotwave-bins/Cargo.toml
 ```
+
+The release wheels select their target explicitly, each on its own host:
+
+| Recipe | Host | Target | Compatibility |
+| --- | --- | --- | --- |
+| `just build-release-musl` | Linux | `x86_64-unknown-linux-musl` | `musllinux_1_2` |
+| `just build-release-gnu` | Linux | `x86_64-unknown-linux-gnu` | `manylinux_2_28` (pending #5) |
+| `just build-release-windows` | Windows | `x86_64-pc-windows-msvc` | native |
 
 maturin uses `bindings = "bin"`, so the wheel contains the wave binaries
 (`pilotwave-email`, `pilotwave-image`, `pilotwave-html`) installed into the
-virtualenv's `bin/`. `uv add pilotwave` therefore installs both the Django
-app and the executables.
+virtualenv's `bin/` (`Scripts/` on Windows). `uv add pilotwave` therefore
+installs both the Django app and the executables.
 
-> The `--target` flag is explicit because maturin invokes cargo from the repo
-> root, where `rust/.cargo/config.toml` is not auto-discovered. Without
-> it, the wheel would silently contain a glibc-linked binary.
+> The `--target` flag is explicit in the release recipes because musl is a
+> deliberate release choice, not a development default: `just build` must
+> work with the host toolchain on Linux and Windows.
 
 `just build-install` runs the same build, reinstalls the wheel into the
-current `.venv`, and runs `--help` for all three binaries as a smoke check.
+current `.venv`, and runs `--help` for all three binaries as a smoke check
+(Unix-shaped for now: it uses `rm` and `.venv/bin`).
 
 ## Target
 
-The Rust target is hardcoded in `rust/.cargo/config.toml`:
+There is no global target override. `rust/.cargo/config.toml` only carries
+per-target settings (for example the musl target section); the build
+commands pass `--target` when they want musl or gnu.
 
-```toml
-[build]
-target = "x86_64-unknown-linux-musl"
-```
+The target matrix is x86_64 only: Linux musl, Linux gnu and Windows MSVC.
+Musl gives maximum compatibility with the glibc variants found on shared
+hosts; the gnu wheel targets hosts with a recent-enough glibc (the floor is
+pending decision #5); the Windows wheel uses the native MSVC toolchain.
 
-Only Linux x86_64 wheels are produced. Musl gives maximum compatibility with
-the glibc variants found on shared hosts.
+The multi-target release workflow is still being designed (issues #6 and
+#24), so the current release flow below may change. Windows development
+notes are in [windows.md](windows.md).
 
 ## Paths
 

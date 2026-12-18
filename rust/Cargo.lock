@@ -1574,7 +1574,7 @@ checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
 
 [[package]]
 name = "pilotwave"
-version = "0.5.0"
+version = "1.0.0"
 dependencies = [
  "clap",
  "dotenvy",
@@ -1585,11 +1585,12 @@ dependencies = [
  "sqlx",
  "time",
  "tokio",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
 name = "pilotwave-bins"
-version = "0.5.0"
+version = "1.0.0"
 dependencies = [
  "clap",
  "image",
@@ -1600,11 +1601,12 @@ dependencies = [
  "rich_rust",
  "serde_json",
  "tokio",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
 name = "pilotwave-email"
-version = "0.5.0"
+version = "1.0.0"
 dependencies = [
  "clap",
  "lettre",
@@ -1616,16 +1618,17 @@ dependencies = [
 
 [[package]]
 name = "pilotwave-html"
-version = "0.5.0"
+version = "1.0.0"
 dependencies = [
  "pilotwave",
  "rich_rust",
  "serde_json",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
 name = "pilotwave-image"
-version = "0.5.0"
+version = "1.0.0"
 dependencies = [
  "clap",
  "image",

@@ -26,6 +26,12 @@ same loop detached:
 pilotwave-email run --bg
 ```
 
+> [!NOTE]
+> **Windows:** `run --fg` works, but `run --bg` is not supported yet
+> (issue #17) and fails with a clear message. Keep `run --fg` alive with
+> Task Scheduler (restart on failure) or a service wrapper for now; see
+> [Windows Development](../05-DEVELOPERS/windows.md).
+
 It writes its process id to `PILOTWAVE_PID_FILE` and appends logs to
 `PILOTWAVE_LOG_FILE` (both documented in
 [02-CONFIGURATION.md](02-CONFIGURATION.md)). Operate it with:
@@ -40,6 +46,12 @@ pilotwave-email log -n 50 -f  # last 50 lines, then follow
 
 `stop` with no daemon running exits 0 — safe to call blindly. `log`
 is read-only and never touches the database.
+
+`stop`, `status` and `is-alive` only treat the pidfile as live when the
+process holding it is a Pilotwave wave binary (identified by its
+`argv[0]` name: `pilotwave-email`, `pilotwave-image` or
+`pilotwave-html`). A recycled PID from an unrelated process is ignored,
+so a stale pidfile can never make them signal or report a stranger.
 
 ## Keep-alive without systemd (cron + `is-alive`)
 
@@ -75,8 +87,16 @@ instead of probing stale state and spawning a duplicate daemon. (`run
 --bg` additionally serializes concurrent starters on
 `<pidfile>.lock` and never overwrites the winning child's PID, so even
 a manual double start stays idempotent.) Point it at the
-real binary path (for example `/srv/app/.venv/bin/pilotwave-email`)
-if `pilotwave-email` is not on cron's `PATH`.
+real binary path (for example `/srv/app/.venv/bin/pilotwave-email`,
+`C:\app\.venv\Scripts\pilotwave-email.exe` on Windows) if
+`pilotwave-email` is not on cron's `PATH`.
+
+On Windows, cron and `flock` do not exist: use Task Scheduler to run
+`pilotwave-email is-alive --max-age-secs 360` every 5 minutes and start
+`pilotwave-email run --fg` when it exits 1 (exit 2 still means a human
+must look). Task Scheduler's "restart on failure" can also keep
+`run --fg` alive directly. Details in
+[Windows Development](../05-DEVELOPERS/windows.md).
 
 ## Monitoring
 

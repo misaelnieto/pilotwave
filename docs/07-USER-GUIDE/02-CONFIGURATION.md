@@ -152,7 +152,7 @@ the in-scope queue. No Python fallback (P-5).
 | -------- | --------- | ------- | ------------ |
 | `PILOTWAVE_OBSCURA_BIN` | No | `obscura` | Obscura executable name/path. Obscura is an **external binary**, not linked. Missing => `pilotwave_html` obscura-missing. |
 | `PILOTWAVE_OBSCURA_SETTLE_SECS` | No | `1` | Post-load settle seconds passed to obscura `--wait`. |
-| `PILOTWAVE_OBSCURA_OUTPUT_ROOTS` | No | *(empty = deny all)* | Comma-separated absolute prefixes for rendered PNG output. Canonicalized; symlinks rejected; `/proc` `/sys` `/dev` `/etc` denied; output must stay under a root. Fail-closed. |
+| `PILOTWAVE_OBSCURA_OUTPUT_ROOTS` | No | *(empty = deny all)* | Comma-separated absolute prefixes for rendered PNG output. Canonicalized; symlinks/junctions rejected; `/proc` `/sys` `/dev` `/etc` denied (Windows: device namespace and `%SystemRoot%`); output must stay under a root. Fail-closed. |
 | `PILOTWAVE_TASK_TIMEOUT_SECS` | No | `30` | Also bounds a single Obscura render. |
 
 `html` payload: `{"args": [], "kwargs": {"html": "<p>...</p>", "output_path": "/abs/...png"}}`.
@@ -219,21 +219,37 @@ files from it are refused.
 | `PILOTWAVE_ATTACHMENT_ROOTS` | Needed for attachments | Empty (refuse everything) | Comma-separated list of absolute directory paths files may be read from. |
 
 ```dotenv
+# Unix
 PILOTWAVE_ATTACHMENT_ROOTS=/srv/app/media,/var/lib/app/uploads
 ```
 
-- Every path must be absolute (starting with `/`). A relative path
-  makes the worker refuse to start.
+```dotenv
+# Windows
+PILOTWAVE_ATTACHMENT_ROOTS=D:\media,E:\uploads
+```
+
+- Every path must be absolute: starting with `/` on Unix, or a drive path
+  like `C:\...` or a UNC share like `\\server\share\...` on Windows. A
+  relative path makes the worker refuse to start. On Windows the drive or
+  share root itself (`C:\`) is rejected.
 - Missing or empty means **every attachment is refused** — the worker
   starts normally but any mail carrying a file fails. This is
   deliberate: mail must never silently gain access to files you did not
   approve. There is no fallback to Django's media directory.
 - Each file's real location must sit inside one of the listed
-  directories. Shortcuts are rejected: symbolic links, and anything
-  under `/proc`, `/sys`, `/dev` or `/etc`, never resolve, no matter
-  what you list.
+  directories. Shortcuts are rejected: symbolic links (and junctions or
+  other reparse points on Windows), and anything under `/proc`, `/sys`,
+  `/dev` or `/etc` (on Windows: the device namespace and
+  `%SystemRoot%`), never resolve, no matter what you list. Windows also
+  rejects reserved device names (`CON`, `NUL`, `COM1`, ...), names with a
+  trailing dot or space, and alternate data stream separators (`:`).
 - Size limits per mail: at most **10 files**, at most **6 MiB per
   file**, at most **10 MiB combined**.
+
+File permissions follow the platform: on Unix the worker creates private
+files (`0600`); on Windows there are no POSIX modes and files inherit the
+ACL of their parent directory, so create the root directories with the ACL
+you want. See [Windows Development](../05-DEVELOPERS/windows.md).
 
 What the sender sees when something is wrong: a mail whose file is
 outside the allowed directories fails with the code
@@ -311,11 +327,13 @@ them is described in the [deployment guide](03-DEPLOYMENT.md).
 
 | Variable | Required? | Default | What it does |
 | -------- | --------- | ------- | ------------ |
-| `PILOTWAVE_PID_FILE` | No | — | Absolute path where the worker writes its process id, e.g. `/run/pilotwave/pilotwave-email.pid`. Used by the service supervisor to find and stop the worker. |
-| `PILOTWAVE_LOG_FILE` | No | — | Absolute path the worker appends its logs to, e.g. `/var/log/pilotwave/worker.log`. |
+| `PILOTWAVE_PID_FILE` | No | — | Absolute path where the worker writes its process id, e.g. `/run/pilotwave/pilotwave-email.pid` (Windows: `C:\ProgramData\pilotwave\pilotwave-email.pid`). Used by the service supervisor to find and stop the worker. |
+| `PILOTWAVE_LOG_FILE` | No | — | Absolute path the worker appends its logs to, e.g. `/var/log/pilotwave/worker.log` (Windows: `C:\ProgramData\pilotwave\worker.log`). |
 
-Both must be absolute paths when set; a relative path makes the worker
-refuse to start. When `PILOTWAVE_LOG_FILE` is unset the worker logs to
+Both must be absolute paths when set (the same rule as the roots above); a
+relative path makes the worker refuse to start. On Windows, `run --bg` is
+not supported yet (issue #17) but `stop`, `status` and `is-alive` still use
+the PID file. When `PILOTWAVE_LOG_FILE` is unset the worker logs to
 its standard output, which is what you want when first trying things
 out.
 
@@ -347,6 +365,9 @@ DEFAULT_FROM_EMAIL="App <noreply@example.com>"
 PILOTWAVE_PID_FILE=/run/pilotwave/pilotwave-email.pid
 PILOTWAVE_LOG_FILE=/var/log/pilotwave/worker.log
 ```
+
+On Windows, replace the three path settings with absolute `C:\...` values
+(for example `PILOTWAVE_LOG_FILE=C:\ProgramData\pilotwave\worker.log`).
 
 ## Next steps
 

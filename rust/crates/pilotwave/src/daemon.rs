@@ -2,20 +2,29 @@
 //!
 //! Protocol (leaves the design ready for `stop` and `status`):
 //! - The detached child opens the file, takes a non-blocking exclusive
-//!   `flock`, writes its PID and **keeps the fd open for its whole life**.
-//!   Any death (exit, SIGKILL, OOM) releases the lock on its own: locks are
+//!   lock (`flock` on Unix, `LockFileEx` on Windows), writes its PID and
+//!   **keeps the handle open for its whole life**.
+//!   Any death (exit, kill, OOM) releases the lock on its own: locks are
 //!   never stale.
 //! - The PID text may go stale; the lock is authoritative: `status` reports
-//!   "alive" only when the lock is held by a process whose cmdline contains
-//!   `pilotwave-worker` (identity check).
-//! - `stop`: SIGTERM the PID, wait >=35 s, then SIGKILL; releasing the lock
-//!   confirms the death.
+//!   "alive" only when the lock is held by a process with our identity
+//!   (`argv[0]` from `/proc/<pid>/cmdline` must name a wave binary on Unix;
+//!   on Windows the process image name is compared with our own executable).
+//! - `stop`: graceful termination, wait, then forced termination
+//!   (SIGTERM/SIGKILL on Unix, `TerminateProcess` on Windows); releasing
+//!   the lock confirms the death.
+//!
+//! `--bg` itself is Unix-only for now: `spawn_detached` is deferred on
+//! Windows (issue #17). `status`, `is-alive`, `stop` and `run --fg`
+//! (plus the internal `--bg-child` lock mode) work on both platforms.
 
 use std::fs::{File, OpenOptions};
 use std::io::Write;
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
+
+#[cfg(unix)]
+use std::os::unix::fs::OpenOptionsExt;
 
 use crate::config::DbConfig;
 
@@ -113,16 +122,11 @@ pub fn run_bg_parent(
     // both probe `Free` and spawn. The lock is never stale (`flock`
     // releases on death) and is held until the child publishes.
     let lock_path = startup_lock_path(&pid_path);
-    let lock_file = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .mode(0o600)
+    let lock_file = private_rw_options()
         .open(&lock_path)
         .map_err(|err| std::io::Error::other(open_failed(&lock_path, "startup lock file", &err)))?;
-    match try_flock(&lock_file) {
-        Err(raw) if raw == libc::EWOULDBLOCK || raw == libc::EAGAIN => {
+    match try_lock(&lock_file) {
+        Err(LockFailure::Busy) => {
             // Another `run --bg` is spawning right now: wait for its daemon
             // instead of spawning a duplicate. A timeout means the other
             // starter died without publishing; the next cron tick retries.
@@ -139,9 +143,9 @@ pub fn run_bg_parent(
                 lock_path.display()
             ))) as Box<dyn std::error::Error>);
         }
-        Err(raw) => {
+        Err(LockFailure::Other(detail)) => {
             return Err(Box::new(std::io::Error::other(format!(
-                "flock {}: {raw}",
+                "flock {}: {detail}",
                 lock_path.display()
             ))) as Box<dyn std::error::Error>);
         }
@@ -235,7 +239,7 @@ pub fn paths(config: &DbConfig) -> Result<(PathBuf, PathBuf), String> {
 pub enum LockState {
     /// No live holder (file missing, stale text, or no lock).
     Free,
-    /// A live process holds the lock and its cmdline matches.
+    /// A live process holds the lock and its binary name matches.
     Running(u32),
 }
 
@@ -245,7 +249,7 @@ pub fn check(path: &Path) -> LockState {
         Ok(file) => file,
         Err(_) => return LockState::Free,
     };
-    if try_flock(&file).is_err()
+    if try_lock(&file).is_err()
         && let Some(pid) = read_pid(path).filter(|pid| is_alive_with_identity(*pid))
     {
         return LockState::Running(pid);
@@ -280,17 +284,12 @@ pub fn acquire(path: &Path) -> Result<File, AcquireError> {
     if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
         ensure_dir_0700(parent)?;
     }
-    let mut file = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .mode(0o600)
+    let mut file = private_rw_options()
         .open(path)
         .map_err(|err| AcquireError::Io(format!("open {}: {err}", path.display())))?;
-    match try_flock(&file) {
+    match try_lock(&file) {
         Ok(()) => {}
-        Err(raw) if raw == libc::EWOULDBLOCK || raw == libc::EAGAIN => {
+        Err(LockFailure::Busy) => {
             if let Some(pid) = read_pid(path).filter(|pid| is_alive_with_identity(*pid)) {
                 return Err(AcquireError::AlreadyRunning(pid));
             }
@@ -299,8 +298,11 @@ pub fn acquire(path: &Path) -> Result<File, AcquireError> {
                 path.display()
             )));
         }
-        Err(raw) => {
-            return Err(AcquireError::Io(format!("flock {}: {raw}", path.display())));
+        Err(LockFailure::Other(detail)) => {
+            return Err(AcquireError::Io(format!(
+                "flock {}: {detail}",
+                path.display()
+            )));
         }
     }
     file.set_len(0)
@@ -317,39 +319,196 @@ pub fn read_pid(path: &Path) -> Option<u32> {
     std::fs::read_to_string(path).ok()?.trim().parse().ok()
 }
 
-/// `true` when the process exists (`kill -0`) and its cmdline contains
-/// `pilotwave-worker`.
+/// `true` when the process exists and its binary name identifies it as a
+/// Pilotwave wave binary (see [`identity_matches`] on Unix and
+/// [`image_matches_current_exe`] on Windows).
 pub fn is_alive_with_identity(pid: u32) -> bool {
-    // EPERM (foreign process) counts as not-ours: the daemon always runs
-    // as our user.
-    let alive = unsafe { libc::kill(pid as libc::pid_t, 0) } == 0;
-    alive && cmdline_matches(pid)
+    // Permission failures (foreign process) count as not-ours: the daemon
+    // always runs as our user.
+    pid_alive(pid) && cmdline_matches(pid)
 }
 
+/// `true` when `pid` exists and has not exited.
+#[cfg(unix)]
+fn pid_alive(pid: u32) -> bool {
+    // SAFETY: `kill(pid, 0)` performs only the existence/permission check.
+    unsafe { libc::kill(pid as libc::pid_t, 0) == 0 }
+}
+
+/// `true` when `pid` exists and has not exited.
+#[cfg(windows)]
+fn pid_alive(pid: u32) -> bool {
+    use windows_sys::Win32::Foundation::STILL_ACTIVE;
+    use windows_sys::Win32::System::Threading::{
+        GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    let Some(handle) = crate::win::WinHandle::new(unsafe {
+        OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid)
+    }) else {
+        return false;
+    };
+    let mut code = 0u32;
+    // SAFETY: the handle is valid and `code` is a live out-parameter.
+    let ok = unsafe { GetExitCodeProcess(handle.raw(), &mut code) };
+    ok != 0 && code == STILL_ACTIVE as u32
+}
+
+#[cfg(unix)]
 fn cmdline_matches(pid: u32) -> bool {
     let raw = std::fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
     identity_matches(&raw)
 }
 
-/// The binary name shows up in the cmdline's argv[0] (NUL-separated).
-/// Pure function for `/proc`-free testing.
-fn identity_matches(cmdline: &[u8]) -> bool {
-    let needle = b"pilotwave-worker";
-    cmdline.windows(needle.len()).any(|window| window == needle)
+#[cfg(windows)]
+fn cmdline_matches(pid: u32) -> bool {
+    process_image_name(pid)
+        .map(|image| image_matches_current_exe(&image))
+        .unwrap_or(false)
 }
 
-/// Non-blocking exclusive `flock`. `Ok` when taken; `Err(errno)` when not.
-fn try_flock(file: &File) -> Result<(), libc::c_int> {
+/// Identity on Windows: the pidfile daemon runs the same wave binary as
+/// this process, so compare the image file names (case-insensitively).
+///
+/// The Unix check reads `/proc/<pid>/cmdline` and compares its `argv[0]`
+/// file name; reading another process's command line on Windows needs PEB
+/// access, and the image name is the equivalent stable identity.
+/// Kept Windows-only so the Unix semantics do not change.
+#[cfg(windows)]
+fn image_matches_current_exe(image: &str) -> bool {
+    let current = std::env::current_exe().ok();
+    let Some(current_name) = current
+        .as_deref()
+        .and_then(Path::file_name)
+        .map(|name| name.to_string_lossy().into_owned())
+    else {
+        return false;
+    };
+    Path::new(image)
+        .file_name()
+        .map(|name| name.to_string_lossy().eq_ignore_ascii_case(&current_name))
+        .unwrap_or(false)
+}
+
+/// Full image path of `pid` (`QueryFullProcessImageNameW`).
+#[cfg(windows)]
+fn process_image_name(pid: u32) -> Option<String> {
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+    };
+    let handle = crate::win::WinHandle::new(unsafe {
+        OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid)
+    })?;
+    let mut buf = [0u16; 32_768];
+    let mut len = buf.len() as u32;
+    // SAFETY: `buf` is valid for `len` wide chars and the call writes at most
+    // that many.
+    let ok = unsafe { QueryFullProcessImageNameW(handle.raw(), 0, buf.as_mut_ptr(), &mut len) };
+    if ok == 0 {
+        return None;
+    }
+    Some(String::from_utf16_lossy(&buf[..len as usize]))
+}
+
+/// Shipped wave binaries that may own a Pilotwave pidfile.
+#[cfg(any(unix, test))]
+const WAVE_BINARY_NAMES: &[&str] = &["pilotwave-email", "pilotwave-image", "pilotwave-html"];
+
+/// Identity on Unix: the file name of `argv[0]` (the first NUL-separated
+/// field of `/proc/<pid>/cmdline`) must be a wave binary or the executable
+/// running this check.
+///
+/// Only `argv[0]` is inspected and only its file name is compared, so
+/// `python /opt/pilotwave-email` or `db_worker` do not count. Pure function
+/// for `/proc`-free testing.
+#[cfg(any(unix, test))]
+fn identity_matches(cmdline: &[u8]) -> bool {
+    let argv0 = cmdline.split(|byte| *byte == 0).next().unwrap_or_default();
+    let argv0 = String::from_utf8_lossy(argv0);
+    let argv0: &str = &argv0;
+    let Some(name) = Path::new(argv0).file_name().and_then(|name| name.to_str()) else {
+        return false;
+    };
+    let current = std::env::current_exe().ok().and_then(|exe| {
+        exe.file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+    });
+    WAVE_BINARY_NAMES.contains(&name) || current.as_deref().is_some_and(|current| current == name)
+}
+
+/// Why a non-blocking exclusive lock could not be taken.
+#[derive(Debug, PartialEq, Eq)]
+enum LockFailure {
+    /// The file is held by another open handle.
+    Busy,
+    /// Any other OS failure, already rendered.
+    Other(String),
+}
+
+/// Non-blocking exclusive lock on `file`: `flock` on Unix,
+/// `LockFileEx` on Windows. `Ok` when taken.
+#[cfg(unix)]
+fn try_lock(file: &File) -> Result<(), LockFailure> {
     use std::os::fd::AsRawFd;
     // SAFETY: `flock` on a valid owned fd is async-signal-safe and touches
     // no foreign memory; the only effect is the file lock.
     let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
     if rc == 0 {
-        Ok(())
+        return Ok(());
+    }
+    let errno = std::io::Error::last_os_error()
+        .raw_os_error()
+        .unwrap_or(libc::EIO);
+    // `if` instead of a pattern: EWOULDBLOCK == EAGAIN on Linux, and the
+    // duplicate match arm would be an unreachable-pattern warning.
+    if errno == libc::EWOULDBLOCK || errno == libc::EAGAIN {
+        Err(LockFailure::Busy)
     } else {
-        Err(std::io::Error::last_os_error()
-            .raw_os_error()
-            .unwrap_or(libc::EIO))
+        // Keep the raw errno: callers render `flock <path>: <errno>`.
+        Err(LockFailure::Other(errno.to_string()))
+    }
+}
+
+/// Byte offset of the Windows lock range.
+///
+/// Windows byte-range locks are mandatory: locking the whole file would
+/// block `read_pid` (a separate handle) while the daemon holds it. A range
+/// far past EOF is still a valid lock region and never overlaps the PID
+/// text, so reads and writes through other handles keep working.
+#[cfg(windows)]
+const WINDOWS_LOCK_OFFSET: u64 = 1 << 62;
+
+/// Non-blocking exclusive lock on `file` (`LockFileEx`).
+#[cfg(windows)]
+fn try_lock(file: &File) -> Result<(), LockFailure> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Foundation::ERROR_LOCK_VIOLATION;
+    use windows_sys::Win32::Storage::FileSystem::{
+        LOCKFILE_EXCLUSIVE_LOCK, LOCKFILE_FAIL_IMMEDIATELY, LockFileEx,
+    };
+    use windows_sys::Win32::System::IO::OVERLAPPED;
+
+    let mut overlapped = OVERLAPPED::default();
+    overlapped.Anonymous.Anonymous.Offset = WINDOWS_LOCK_OFFSET as u32;
+    overlapped.Anonymous.Anonymous.OffsetHigh = (WINDOWS_LOCK_OFFSET >> 32) as u32;
+    // SAFETY: the handle is valid and `overlapped` outlives the call.
+    let ok = unsafe {
+        LockFileEx(
+            file.as_raw_handle(),
+            LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY,
+            0,
+            1,
+            0,
+            &mut overlapped,
+        )
+    };
+    if ok != 0 {
+        return Ok(());
+    }
+    let err = std::io::Error::last_os_error();
+    if err.raw_os_error() == Some(ERROR_LOCK_VIOLATION as i32) {
+        Err(LockFailure::Busy)
+    } else {
+        Err(LockFailure::Other(err.to_string()))
     }
 }
 
@@ -377,17 +536,36 @@ fn open_failed(path: &Path, what: &str, err: &std::io::Error) -> String {
     format!("{what} {}: {hint}: {err}", path.display())
 }
 
+/// `OpenOptions` for a private read+write file (0600 at creation on Unix).
+///
+/// Windows has no POSIX mode: the ACL inherited from the parent directory
+/// applies, and the directories this code creates live under the user
+/// profile / configured roots, which are already owner-only. That is the
+/// documented no-op for permissions on Windows.
+fn private_rw_options() -> OpenOptions {
+    let mut opts = OpenOptions::new();
+    opts.read(true).write(true).create(true).truncate(false);
+    #[cfg(unix)]
+    opts.mode(0o600);
+    opts
+}
+
+/// `OpenOptions` for a private append-only log file (0600 on Unix).
+#[cfg(unix)]
+fn private_append_options() -> OpenOptions {
+    let mut opts = OpenOptions::new();
+    opts.create(true).append(true);
+    #[cfg(unix)]
+    opts.mode(0o600);
+    opts
+}
+
 /// `--bg` parent preflight: the PID file must be creatable/openable
-/// read+write, be a regular file and end up 0600.
+/// read+write, be a regular file and end up 0600 (Unix; on Windows the
+/// inherited ACL applies instead).
 /// Every failure includes path and actionable cause.
 pub fn ensure_pid_file_writable(path: &Path) -> Result<(), String> {
-    use std::os::unix::fs::PermissionsExt;
-    let file = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .mode(0o600)
+    let file = private_rw_options()
         .open(path)
         .map_err(|err| open_failed(path, "pid file", &err))?;
     let meta = file
@@ -401,28 +579,38 @@ pub fn ensure_pid_file_writable(path: &Path) -> Result<(), String> {
     }
     // The mode only applies at creation: when pre-existing and more open,
     // harden it.
-    if meta.permissions().mode() & 0o7777 & 0o077 != 0 {
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).map_err(|err| {
-            format!(
-                "pid file {}: could not harden to 0600: {err}",
-                path.display()
-            )
-        })?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if meta.permissions().mode() & 0o7777 & 0o077 != 0 {
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).map_err(
+                |err| {
+                    format!(
+                        "pid file {}: could not harden to 0600: {err}",
+                        path.display()
+                    )
+                },
+            )?;
+        }
     }
     Ok(())
 }
 
-/// Create the directory with 0700. Only apply chmod when the directory did
-/// not exist: never touch permissions of system dirs (e.g. `/tmp` in tests).
+/// Create the directory with 0700 (Unix). Only apply chmod when the
+/// directory did not exist: never touch permissions of system dirs (e.g.
+/// `/tmp` in tests). On Windows the directory inherits the parent ACL.
 fn ensure_dir_0700(dir: &Path) -> Result<(), AcquireError> {
-    use std::os::unix::fs::PermissionsExt;
     if dir.exists() {
         return Ok(());
     }
     std::fs::create_dir_all(dir)
         .map_err(|err| AcquireError::Io(format!("mkdir {}: {err}", dir.display())))?;
-    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
-        .map_err(|err| AcquireError::Io(format!("chmod 0700 {}: {err}", dir.display())))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
+            .map_err(|err| AcquireError::Io(format!("chmod 0700 {}: {err}", dir.display())))?;
+    }
     Ok(())
 }
 
@@ -444,22 +632,208 @@ pub fn is_stopped(path: &Path, pid: u32) -> bool {
     matches!(check(path), LockState::Free) || !is_alive_with_identity(pid)
 }
 
-/// Send `sig` to `pid`. `Ok` when delivered; `Err(errno)` when not.
+/// Kind of termination request for [`stop_daemon`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TermSignal {
+    /// Graceful first attempt: SIGTERM on Unix; Windows has no equivalent
+    /// signal for a detached process, so `TerminateProcess` is used.
+    Graceful,
+    /// Escalation: SIGKILL on Unix, `TerminateProcess` on Windows.
+    Force,
+}
+
+/// Why a termination request could not be delivered.
+#[derive(Debug, PartialEq, Eq)]
+enum SignalError {
+    /// The process does not exist (race with its exit).
+    Gone,
+    /// The process belongs to another user.
+    Denied,
+    /// Any other OS failure, already rendered.
+    Other(String),
+}
+
+/// Label used in operator messages (Unix keeps the signal names).
+fn signal_label(sig: TermSignal) -> &'static str {
+    #[cfg(unix)]
+    {
+        match sig {
+            TermSignal::Graceful => "SIGTERM",
+            TermSignal::Force => "SIGKILL",
+        }
+    }
+    #[cfg(windows)]
+    {
+        let _ = sig;
+        "TerminateProcess"
+    }
+}
+
+/// Error name shown after "permission denied".
+fn denied_code() -> &'static str {
+    #[cfg(unix)]
+    {
+        "EPERM"
+    }
+    #[cfg(windows)]
+    {
+        "ERROR_ACCESS_DENIED"
+    }
+}
+
+/// Send `sig` to `pid`. `Ok` when delivered.
 ///
 /// Call only after checking `is_alive_with_identity(pid)`: between that
-/// check and the `kill` the process may die (ESRCH) without it being an
+/// check and the termination the process may die without it being an
 /// error.
-fn send_signal(pid: u32, sig: libc::c_int) -> Result<(), libc::c_int> {
+#[cfg(unix)]
+fn send_signal(pid: u32, sig: TermSignal) -> Result<(), SignalError> {
+    let raw = match sig {
+        TermSignal::Graceful => libc::SIGTERM,
+        TermSignal::Force => libc::SIGKILL,
+    };
     // SAFETY: `kill` with a valid signal is async-signal-safe and touches no
     // memory; the PID already passed the caller's identity check.
-    let rc = unsafe { libc::kill(pid as libc::pid_t, sig) };
+    let rc = unsafe { libc::kill(pid as libc::pid_t, raw) };
     if rc == 0 {
+        return Ok(());
+    }
+    match std::io::Error::last_os_error()
+        .raw_os_error()
+        .unwrap_or(libc::EIO)
+    {
+        libc::ESRCH => Err(SignalError::Gone),
+        libc::EPERM => Err(SignalError::Denied),
+        errno => Err(SignalError::Other(format!("kill returned errno {errno}"))),
+    }
+}
+
+/// Terminate `pid` with `TerminateProcess` (Windows has no SIGTERM for a
+/// non-console process; both phases terminate).
+#[cfg(windows)]
+fn send_signal(pid: u32, _sig: TermSignal) -> Result<(), SignalError> {
+    use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_INVALID_PARAMETER};
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE, TerminateProcess,
+    };
+
+    let map = |err: std::io::Error| match err.raw_os_error() {
+        Some(code) if code == ERROR_ACCESS_DENIED as i32 => SignalError::Denied,
+        Some(code) if code == ERROR_INVALID_PARAMETER as i32 => SignalError::Gone,
+        _ => SignalError::Other(err.to_string()),
+    };
+    let handle = crate::win::WinHandle::new(unsafe {
+        OpenProcess(
+            PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION,
+            0,
+            pid,
+        )
+    })
+    .ok_or_else(|| map(std::io::Error::last_os_error()))?;
+    // SAFETY: the handle has PROCESS_TERMINATE access and is closed after.
+    let ok = unsafe { TerminateProcess(handle.raw(), 1) };
+    if ok != 0 {
         Ok(())
     } else {
-        Err(std::io::Error::last_os_error()
-            .raw_os_error()
-            .unwrap_or(libc::EIO))
+        Err(map(std::io::Error::last_os_error()))
     }
+}
+
+/// Stop the `pid_path` daemon: graceful termination, wait `term_timeout`
+/// polling [`is_stopped`], and when still alive forced termination +
+/// `kill_timeout` wait (SIGTERM/SIGKILL on Unix, `TerminateProcess` twice on
+/// Windows).
+///
+/// - No live holder => `AlreadyStopped` (idempotent, no signaling).
+/// - Process gone while signaling => the process died in a race =>
+///   `AlreadyStopped`.
+/// - Permission denied => `Err` with pidfile, PID and hint (usually
+///   another user).
+/// - Still alive after both phases => `Err` with pidfile and PID.
+///   Never touches the DB; the caller (`main.rs`) only resolves the pidfile
+///   and prints.
+pub fn stop_daemon(
+    path: &Path,
+    term_timeout: Duration,
+    kill_timeout: Duration,
+) -> Result<StopOutcome, String> {
+    let pid = match check(path) {
+        LockState::Free => return Ok(StopOutcome::AlreadyStopped),
+        LockState::Running(pid) => pid,
+    };
+    // Re-verify right before signaling: it may have died between `check`
+    // and here.
+    if !is_alive_with_identity(pid) {
+        return Ok(StopOutcome::AlreadyStopped);
+    }
+    eprintln!(
+        "stopping daemon pid={pid}: {} (waiting up to {}s)",
+        signal_label(TermSignal::Graceful),
+        term_timeout.as_secs()
+    );
+    match send_signal(pid, TermSignal::Graceful) {
+        Ok(()) => {}
+        Err(SignalError::Gone) => {
+            return Ok(StopOutcome::AlreadyStopped);
+        }
+        Err(SignalError::Denied) => {
+            return Err(format!(
+                "could not stop pid={pid} (pid file {}): permission denied ({}): check that the daemon runs as your user",
+                path.display(),
+                denied_code()
+            ));
+        }
+        Err(SignalError::Other(detail)) => {
+            return Err(format!(
+                "could not send {} to pid={pid} (pid file {}): {detail}",
+                signal_label(TermSignal::Graceful),
+                path.display()
+            ));
+        }
+    }
+    if wait_for_stop(path, pid, term_timeout) {
+        return Ok(StopOutcome::Stopped { pid, forced: false });
+    }
+    eprintln!(
+        "daemon pid={pid} still alive after {}s, sending {}",
+        term_timeout.as_secs(),
+        signal_label(TermSignal::Force)
+    );
+    // Still alive after the grace period: force it and do a short final wait.
+    match send_signal(pid, TermSignal::Force) {
+        Ok(()) => {}
+        Err(SignalError::Gone) => {
+            // Died racing the forced termination: confirm via lock/identity.
+            if is_stopped(path, pid) {
+                return Ok(StopOutcome::Stopped { pid, forced: false });
+            }
+        }
+        Err(SignalError::Denied) => {
+            return Err(format!(
+                "could not force pid={pid} (pid file {}): permission denied ({}): check that the daemon runs as your user",
+                path.display(),
+                denied_code()
+            ));
+        }
+        Err(SignalError::Other(detail)) => {
+            return Err(format!(
+                "could not send {} to pid={pid} (pid file {}): {detail}",
+                signal_label(TermSignal::Force),
+                path.display()
+            ));
+        }
+    }
+    if wait_for_stop(path, pid, kill_timeout) {
+        return Ok(StopOutcome::Stopped { pid, forced: true });
+    }
+    #[cfg(unix)]
+    let phases = "SIGTERM+SIGKILL";
+    #[cfg(windows)]
+    let phases = "TerminateProcess (graceful+forced)";
+    Err(format!(
+        "daemon pid={pid} still alive after {phases} (pid file {}): not responding; check it manually",
+        path.display()
+    ))
 }
 
 /// Wait up to `timeout` for the daemon to die (see [`is_stopped`]).
@@ -479,94 +853,32 @@ pub fn wait_for_stop(path: &Path, pid: u32, timeout: Duration) -> bool {
     }
 }
 
-/// Stop the `pid_path` daemon: SIGTERM, wait `term_timeout` polling
-/// [`is_stopped`], and when still alive SIGKILL + `kill_timeout` wait.
+/// Launch the detached child: the same binary with `run --bg-child`, in a
+/// new session (Unix: `setsid`, survives shell exit), stdin null and
+/// stdout+stderr appended to the log (created 0600 on Unix). Return the
+/// child PID. Never touches the DB: call before connecting.
 ///
-/// - No live holder => `AlreadyStopped` (idempotent, no signaling).
-/// - ESRCH while signaling => the process died in a race => `AlreadyStopped`.
-/// - EPERM => `Err` with pidfile, PID and hint (usually another user).
-/// - Still alive after SIGTERM+SIGKILL => `Err` with pidfile and PID.
-///   Never touches the DB; the caller (`main.rs`) only resolves the pidfile
-///   and prints.
-pub fn stop_daemon(
-    path: &Path,
-    term_timeout: Duration,
-    kill_timeout: Duration,
-) -> Result<StopOutcome, String> {
-    let pid = match check(path) {
-        LockState::Free => return Ok(StopOutcome::AlreadyStopped),
-        LockState::Running(pid) => pid,
-    };
-    // Re-verify right before signaling: it may have died between `check`
-    // and here.
-    if !is_alive_with_identity(pid) {
-        return Ok(StopOutcome::AlreadyStopped);
+/// Windows: deferred (issue #17); returns a clear error instead of
+/// pretending to start a daemon. `run --fg` is the supported mode.
+pub fn spawn_detached(
+    log_path: &Path,
+    verbose: bool,
+    env_path: Option<&Path>,
+) -> Result<u32, String> {
+    #[cfg(unix)]
+    {
+        spawn_detached_unix(log_path, verbose, env_path)
     }
-    eprintln!(
-        "stopping daemon pid={pid}: SIGTERM (waiting up to {}s)",
-        term_timeout.as_secs()
-    );
-    match send_signal(pid, libc::SIGTERM) {
-        Ok(()) => {}
-        Err(errno) if errno == libc::ESRCH => {
-            return Ok(StopOutcome::AlreadyStopped);
-        }
-        Err(errno) if errno == libc::EPERM => {
-            return Err(format!(
-                "could not stop pid={pid} (pid file {}): permission denied (EPERM): check that the daemon runs as your user",
-                path.display()
-            ));
-        }
-        Err(errno) => {
-            return Err(format!(
-                "could not send SIGTERM to pid={pid} (pid file {}): kill returned errno {errno}",
-                path.display()
-            ));
-        }
+    #[cfg(windows)]
+    {
+        let _ = (log_path, verbose, env_path);
+        Err("run --bg is not supported on Windows yet: use run --fg (see issue #17)".to_owned())
     }
-    if wait_for_stop(path, pid, term_timeout) {
-        return Ok(StopOutcome::Stopped { pid, forced: false });
-    }
-    eprintln!(
-        "daemon pid={pid} still alive after {}s, sending SIGKILL",
-        term_timeout.as_secs()
-    );
-    // Still alive after the grace period: SIGKILL and a short final wait.
-    match send_signal(pid, libc::SIGKILL) {
-        Ok(()) => {}
-        Err(errno) if errno == libc::ESRCH => {
-            // Died racing the SIGKILL: confirm via lock/identity.
-            if is_stopped(path, pid) {
-                return Ok(StopOutcome::Stopped { pid, forced: false });
-            }
-        }
-        Err(errno) if errno == libc::EPERM => {
-            return Err(format!(
-                "could not force pid={pid} (pid file {}): permission denied (EPERM): check that the daemon runs as your user",
-                path.display()
-            ));
-        }
-        Err(errno) => {
-            return Err(format!(
-                "could not send SIGKILL to pid={pid} (pid file {}): kill returned errno {errno}",
-                path.display()
-            ));
-        }
-    }
-    if wait_for_stop(path, pid, kill_timeout) {
-        return Ok(StopOutcome::Stopped { pid, forced: true });
-    }
-    Err(format!(
-        "daemon pid={pid} still alive after SIGTERM+SIGKILL (pid file {}): not responding; check it manually",
-        path.display()
-    ))
 }
 
-/// Launch the detached child: the same binary with `run --bg-child`, in a
-/// new session (`setsid`, survives shell exit), stdin `/dev/null` and
-/// stdout+stderr appended to the log (created 0600). Return the child PID.
-/// Never touches the DB: call before connecting.
-pub fn spawn_detached(
+/// Unix [`spawn_detached`]: `setsid` + `umask 0077` + `/dev/null` stdin.
+#[cfg(unix)]
+fn spawn_detached_unix(
     log_path: &Path,
     verbose: bool,
     env_path: Option<&Path>,
@@ -582,10 +894,7 @@ pub fn spawn_detached(
     // SAFETY: single-threaded at this point (current_thread runtime with no
     // live tasks, no pool created); the change is process-local.
     unsafe { libc::umask(0o077) };
-    let log = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .mode(0o600)
+    let log = private_append_options()
         .open(log_path)
         .map_err(|err| open_failed(log_path, "log file", &err))?;
     let stdout = log
@@ -637,15 +946,30 @@ mod tests {
     }
 
     #[test]
-    fn identity_matches_busca_el_nombre_en_cmdline_nul() {
-        assert!(identity_matches(b"pilotwave-worker\0run\0--bg-child\0"));
-        assert!(identity_matches(
-            b"/opt/app/bin/pilotwave-worker\0run\0--fg\0"
-        ));
+    fn identity_matches_por_nombre_del_binario_wave() {
+        // The three shipped waves, bare and as a full argv[0] path.
+        for wave in ["pilotwave-email", "pilotwave-image", "pilotwave-html"] {
+            assert!(
+                identity_matches(format!("{wave}\0run\0--bg-child\0").as_bytes()),
+                "nombre pelado de {wave}"
+            );
+            assert!(
+                identity_matches(format!("/opt/app/bin/{wave}\0run\0--fg\0").as_bytes()),
+                "ruta absoluta de {wave}"
+            );
+        }
+        // Unrelated processes do not own a Pilotwave pidfile.
         assert!(!identity_matches(b"python\0db_worker\0"));
+        assert!(!identity_matches(b"db_worker\0"));
+        // The wave name must be argv[0], not an argument of another process.
+        assert!(!identity_matches(b"python\0/opt/app/bin/pilotwave-email\0"));
         assert!(!identity_matches(b""));
         // A similar prefix does not count.
         assert!(!identity_matches(b"pilotwave-worke\0"));
+        assert!(!identity_matches(b"pilotwave-email-helper\0"));
+        // Our own executable is accepted (locally built or renamed binary).
+        let exe = std::env::current_exe().unwrap();
+        assert!(identity_matches(exe.to_string_lossy().as_bytes()));
     }
 
     #[test]
@@ -662,6 +986,19 @@ mod tests {
     #[test]
     fn pid_inexistente_no_esta_vivo() {
         assert!(!is_alive_with_identity(u32::MAX));
+    }
+
+    /// Windows identity: our own image name matches (case-insensitively),
+    /// a foreign one does not.
+    #[cfg(windows)]
+    #[test]
+    fn image_identity_es_el_propio_ejecutable() {
+        let exe = std::env::current_exe().unwrap();
+        assert!(image_matches_current_exe(&exe.to_string_lossy()));
+        assert!(image_matches_current_exe(
+            &exe.file_name().unwrap().to_string_lossy().to_uppercase()
+        ));
+        assert!(!image_matches_current_exe("otro-proceso.exe"));
     }
 
     #[test]
@@ -691,21 +1028,27 @@ mod tests {
     }
 
     #[test]
-    fn pid_writable_crea_0600_endurece_y_rechaza_dirs() {
-        use std::os::unix::fs::PermissionsExt;
+    fn pid_writable_crea_endurece_y_rechaza_dirs() {
         let path = tmp_pid("writable");
         ensure_pid_file_writable(&path).expect("crea el archivo");
-        assert_eq!(
-            std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
-            0o600
-        );
-        // Pre-existing and more open => harden to 0600 instead of failing.
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
-        ensure_pid_file_writable(&path).expect("endurece");
-        assert_eq!(
-            std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
-            0o600
-        );
+        // 0600 only applies on Unix; Windows uses the inherited ACL.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+            // Pre-existing and more open => harden to 0600 instead of failing.
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+            ensure_pid_file_writable(&path).expect("endurece");
+            assert_eq!(
+                std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+        }
+        #[cfg(windows)]
+        ensure_pid_file_writable(&path).expect("reabre el existente");
         // A directory as pidfile => explicit error carrying the path.
         let dir = tmp_pid("writable-dir");
         std::fs::create_dir(&dir).unwrap();
@@ -721,8 +1064,7 @@ mod tests {
     }
 
     #[test]
-    fn ensure_parent_dir_crea_0700_y_no_toca_existentes() {
-        use std::os::unix::fs::PermissionsExt;
+    fn ensure_parent_dir_crea_la_cadena_y_no_toca_existentes() {
         let base = std::env::temp_dir().join(format!(
             "pilotwave-worker-test-{}-{}-parent",
             std::process::id(),
@@ -733,25 +1075,33 @@ mod tests {
         ));
         let target = base.join("sub").join("x.pid");
         ensure_parent_dir(&target).expect("crea la cadena");
-        assert_eq!(
-            std::fs::metadata(base.join("sub"))
-                .unwrap()
-                .permissions()
-                .mode()
-                & 0o777,
-            0o700
-        );
-        // Existing: untouched even when more open.
-        std::fs::set_permissions(base.join("sub"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(base.join("sub").is_dir());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                std::fs::metadata(base.join("sub"))
+                    .unwrap()
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o700
+            );
+            // Existing: untouched even when more open.
+            std::fs::set_permissions(base.join("sub"), std::fs::Permissions::from_mode(0o755))
+                .unwrap();
+            ensure_parent_dir(&target).expect("no falla en existente");
+            assert_eq!(
+                std::fs::metadata(base.join("sub"))
+                    .unwrap()
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o755
+            );
+        }
+        #[cfg(windows)]
         ensure_parent_dir(&target).expect("no falla en existente");
-        assert_eq!(
-            std::fs::metadata(base.join("sub"))
-                .unwrap()
-                .permissions()
-                .mode()
-                & 0o777,
-            0o755
-        );
         std::fs::remove_dir_all(&base).unwrap();
     }
 
@@ -787,12 +1137,15 @@ mod tests {
     }
 
     #[test]
-    fn send_signal_a_pid_inexistente_devuelve_esrch() {
-        // `kill` on an impossible PID delivers nothing: only maps the errno.
+    fn send_signal_a_pid_inexistente_no_entrega() {
+        // An impossible PID delivers nothing: only maps the OS error.
         // Note: `u32::MAX` as `pid_t` would be `-1` (broadcast to all our
         // own processes), so use a numerically valid PID above `pid_max`
-        // (always ESRCH, never delivers).
-        assert_eq!(send_signal(999_999_999, libc::SIGTERM), Err(libc::ESRCH));
+        // (always ESRCH on Unix, invalid parameter on Windows).
+        assert_eq!(
+            send_signal(999_999_999, TermSignal::Graceful),
+            Err(SignalError::Gone)
+        );
     }
 
     #[test]

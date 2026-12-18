@@ -39,8 +39,6 @@ impl AttachError {
     }
 }
 
-const DENIED_PREFIXES: &[&str] = &["/proc", "/sys", "/dev", "/etc"];
-
 pub fn load(roots: &[PathBuf], paths: &[String]) -> Result<Vec<AttachmentFile>, AttachError> {
     let canon_roots = canonicalize_roots(roots);
     let mut files = Vec::with_capacity(paths.len());
@@ -70,6 +68,11 @@ pub fn load(roots: &[PathBuf], paths: &[String]) -> Result<Vec<AttachmentFile>, 
                 }
             }
         })?;
+        if let Some(reason) = pilotwave::fsutil::windows_unsafe_component(&canon) {
+            return Err(AttachError::PathPolicy(format!(
+                "attachment[{index}]: unsafe path: {reason}"
+            )));
+        }
         deny_system_prefixes(&canon, index)?;
         require_root_prefix(&canon, &canon_roots, index)?;
 
@@ -144,7 +147,7 @@ pub fn load(roots: &[PathBuf], paths: &[String]) -> Result<Vec<AttachmentFile>, 
 fn reject_symlink_components(path: &Path, index: usize) -> Result<(), AttachError> {
     for ancestor in path.ancestors() {
         match std::fs::symlink_metadata(ancestor) {
-            Ok(meta) if meta.file_type().is_symlink() => {
+            Ok(meta) if pilotwave::fsutil::is_link_like(&meta) => {
                 return Err(AttachError::PathPolicy(format!(
                     "attachment[{index}]: symlink component: {}",
                     ancestor.display()
@@ -171,10 +174,7 @@ fn reject_symlink_components(path: &Path, index: usize) -> Result<(), AttachErro
 }
 
 fn deny_system_prefixes(canon: &Path, index: usize) -> Result<(), AttachError> {
-    if DENIED_PREFIXES
-        .iter()
-        .any(|p| canon == Path::new(p) || canon.starts_with(format!("{p}/")))
-    {
+    if pilotwave::fsutil::is_denied_system_path(canon) {
         return Err(AttachError::PathPolicy(format!(
             "attachment[{index}]: system path denied: {}",
             canon.display()
@@ -188,7 +188,10 @@ fn require_root_prefix(
     canon_roots: &[PathBuf],
     index: usize,
 ) -> Result<(), AttachError> {
-    if canon_roots.iter().any(|root| canon.starts_with(root)) {
+    if canon_roots
+        .iter()
+        .any(|root| pilotwave::fsutil::path_within(canon, root))
+    {
         return Ok(());
     }
     Err(AttachError::PathPolicy(format!(
@@ -230,6 +233,33 @@ mod tests {
         p.to_string_lossy().into_owned()
     }
 
+    /// Create a file symlink. Windows needs Developer Mode or admin for
+    /// symlinks, so the test degrades to a no-op when the OS refuses.
+    fn symlink_file_or_skip(target: &Path, link: &Path) -> bool {
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(target, link).unwrap();
+            true
+        }
+        #[cfg(windows)]
+        {
+            std::os::windows::fs::symlink_file(target, link).is_ok()
+        }
+    }
+
+    /// Same for a directory symlink/junction.
+    fn symlink_dir_or_skip(target: &Path, link: &Path) -> bool {
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(target, link).unwrap();
+            true
+        }
+        #[cfg(windows)]
+        {
+            std::os::windows::fs::symlink_dir(target, link).is_ok()
+        }
+    }
+
     #[test]
     fn valid_file_loads() {
         let root = tempdir("ok");
@@ -262,7 +292,9 @@ mod tests {
         let root = tempdir("root");
         let target = write(&root, "real.pdf", b"x");
         let link = root.join("link.pdf");
-        std::os::unix::fs::symlink(&target, &link).unwrap();
+        if !symlink_file_or_skip(Path::new(&target), &link) {
+            return;
+        }
         let err = load(
             std::slice::from_ref(&root),
             &[link.to_string_lossy().into_owned()],
@@ -307,7 +339,9 @@ mod tests {
         let root = tempdir("root");
         let real_dir = tempdir("realdir");
         let link_dir = root.join("linked");
-        std::os::unix::fs::symlink(&real_dir, &link_dir).unwrap();
+        if !symlink_dir_or_skip(&real_dir, &link_dir) {
+            return;
+        }
         let p = real_dir.join("a.pdf");
         std::fs::write(&p, b"x").unwrap();
         let path = link_dir.join("a.pdf").to_string_lossy().into_owned();

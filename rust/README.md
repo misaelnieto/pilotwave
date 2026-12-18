@@ -60,8 +60,11 @@ task definitions and `contracts/CONTRACT.md`.
 ## Packaging
 
 `just build` runs `maturin` against `rust/crates/pilotwave-bins/Cargo.toml`
-with target `x86_64-unknown-linux-musl`, producing a wheel in `dist/` that
-contains all three static binaries.
+for the host platform, producing a wheel in `dist/` that contains all three
+binaries. Release recipes pin each target: `build-release-musl`
+(`x86_64-unknown-linux-musl`), `build-release-gnu`
+(`x86_64-unknown-linux-gnu`) and `build-release-windows`
+(`x86_64-pc-windows-msvc`).
 
 ## Operational notes
 

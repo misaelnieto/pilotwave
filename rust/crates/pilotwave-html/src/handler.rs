@@ -232,6 +232,9 @@ mod tests {
         assert!(matches!(res, Err(TaskError::Permanent { code, .. }) if code == FAILURE_SCHEMA));
     }
 
+    /// End-to-end render with a fake Obscura written as a POSIX shell
+    /// script: Unix only (Windows needs the real Obscura build).
+    #[cfg(unix)]
     #[test]
     fn render_success() {
         let root = tempfile_dir("h");

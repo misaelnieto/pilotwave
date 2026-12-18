@@ -52,7 +52,7 @@ limits use the same ``PILOTWAVE_*`` style.
 
 import os
 import re
-from pathlib import PurePosixPath
+from pathlib import PurePath
 from typing import Any
 
 from django.conf import settings
@@ -265,7 +265,7 @@ def _validate_html(kwargs: dict[str, Any]) -> None:
 
     output_path = _require_str(kwargs, 'output_path', 'output_path')
     output_path = _validate_output_path(output_path, 'PILOTWAVE_OBSCURA_OUTPUT_ROOTS')
-    if PurePosixPath(output_path).suffix.lower() != '.png':
+    if PurePath(output_path).suffix.lower() != '.png':
         raise InvalidTask('output_path for html tasks must end with .png.')
 
     _positive_int(kwargs.get('width', 1280), 'width', 'PILOTWAVE_HTML_MAX_WIDTH', 4096)
@@ -331,7 +331,7 @@ def _validate_fit(value: Any) -> None:
 
 
 def _validate_output_format(output_path: str, fmt: str | None) -> str:
-    suffix_format = _SUFFIX_TO_FORMAT.get(PurePosixPath(output_path).suffix.lower())
+    suffix_format = _SUFFIX_TO_FORMAT.get(PurePath(output_path).suffix.lower())
     if suffix_format is None:
         raise InvalidTask(
             'output_path must end in .png, .jpg, .jpeg, or .webp so the output format is known.'
@@ -384,7 +384,7 @@ def _validate_absolute_path(path: Any, field: str) -> str:
         raise InvalidTask(f'{field} must not contain control characters.')
     if not os.path.isabs(path):
         raise InvalidTask(f'{field} must be an absolute path.')
-    if '..' in PurePosixPath(path).parts:
+    if '..' in PurePath(path).parts:
         raise InvalidTask(f'{field} must not contain ".." path components.')
     return os.path.normpath(path)
 

@@ -65,7 +65,12 @@ def _as_bool(value: Any) -> bool:
 
 
 def resolve_path(value: Any, root: str | None, index: int = 1) -> str | None:
-    """Resolve a possibly-relative path against ``root`` and expand ``{n}``."""
+    """Resolve a possibly-relative path against ``root`` and expand ``{n}``.
+
+    Payload paths are always emitted with forward slashes: the wave workers
+    are Rust and accept Windows absolute paths in POSIX form (``C:/...``),
+    and this keeps the payload identical on Linux and Windows.
+    """
     if value is None:
         return None
     s = str(value).strip()
@@ -74,10 +79,10 @@ def resolve_path(value: Any, root: str | None, index: int = 1) -> str | None:
     s = s.format(n=index)
     p = Path(s)
     if p.is_absolute():
-        return str(p)
+        return p.as_posix()
     if root:
-        return str(Path(root) / s)
-    return s
+        return (Path(root) / s).as_posix()
+    return p.as_posix()
 
 
 def build_email_payload(row: dict[str, Any]) -> dict[str, Any]:

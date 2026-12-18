@@ -1,50 +1,37 @@
+set minimum-version := '1.55.0'
+set unstable
+set lists
 set dotenv-load
-# The single developer/CI entry point. Nobody should need to remember uv,
-# cargo, maturin or docker compose commands directly.
+
+bin_dir := if os_family() == "windows" { ".venv/Scripts" } else { ".venv/bin" }
+exe_suffix := if os_family() == "windows" { ".exe" } else { "" }
+host_wheel_dir := "dist/host"
+
+check_exists(path) := (if which(path) { style("green", "✓  Available: ") } else { style("error", "✗  Missing  : ") }) + style("command", path)
 
 [private]
 default:
     @just --list
 
-# ── Environment ──────────────────────────────────────────────────────────
+[windows]
+set shell := ["powershell.exe", "-NoLogo", "-Command"]
 
+
+# ── Environment ──────────────────────────────────────────────────────────
 # Report required host tools and a usable .env.
 [group("Development")]
-pre-install-check:
-    #!/usr/bin/env bash
-    set -u
-    missing=0
-    report() {
-        if command -v "$1" >/dev/null 2>&1; then
-            echo "OK      $1 $("$1" --version 2>/dev/null | head -n1)"
-        else
-            echo "MISSING $1"
-            missing=1
-        fi
-    }
-    report just
-    report uv
-    report cargo
-    report rustc
-    report docker
-    if docker compose version >/dev/null 2>&1; then
-        echo "OK      docker compose $(docker compose version --short 2>/dev/null)"
-    else
-        echo "MISSING docker compose (plugin)"
-        missing=1
-    fi
-    if rustup target list --installed 2>/dev/null | grep -qx x86_64-unknown-linux-musl; then
-        echo "OK      rust target x86_64-unknown-linux-musl"
-    else
-        echo "MISSING rust target: run 'rustup target add x86_64-unknown-linux-musl'"
-        missing=1
-    fi
-    if [[ ! -f .env ]]; then
-        echo "MISSING .env — copy .env.example to .env and adjust it"
-    else
-        echo "OK      .env present"
-    fi
-    exit "$missing"
+@pre-install-check:
+    echo '{{check_exists("git")}}'
+    echo '{{check_exists("uv")}}'
+    echo '{{check_exists("uvx")}}'
+    echo '{{check_exists("prek")}}'
+    echo '{{check_exists("cargo")}}'
+    echo '{{check_exists("ssh")}}'
+    echo '{{check_exists("rustc")}}'
+    echo '{{check_exists("docker")}}'
+    echo 'Hint: make sure the docker compose plugin is installed: docker compose version'
+    echo '{{check_exists("obscura")}}'
+    echo 'Hint: copy .env.example to .env for local database settings.'
 
 # Install Python + Rust dependencies (CI uses the same recipe).
 [group("Development")]
@@ -58,7 +45,7 @@ sync:
 [group("Development")]
 dev-up:
     docker compose -f compose.yaml up -d db
-    until docker compose -f compose.yaml exec -T db pg_isready -U {{ env('LOCAL_DB_USER', 'pilotwave') }} >/dev/null 2>&1; do sleep 1; done
+    docker compose -f compose.yaml up -d --wait db
 
 # Run the example demo against the dev Postgres: bring up the DB, migrate
 # the example project, then serve it on http://127.0.0.1:8000/.
@@ -113,17 +100,23 @@ test:
     uv run pytest
     cargo test --manifest-path rust/Cargo.toml --workspace
 
-# Audit dependencies (see docs/06-AUDITS/001-owasp-top10-2026-11-23.md):
-# Rust (cargo-audit/cargo-deny), Python (pip-audit via uv) and the
-# postgres:18 image (trivy). Missing scanners are reported as SKIP;
-# present scanners fail on high-severity findings
-# (trivy: advisory, exit 0 by default).
+# Audit rust
 [group("Quality")]
-audit:
+[working-directory: 'rust']
+audit_cargo:
     echo "== cargo-audit =="
-    cd rust && cargo-audit audit
+    cargo audit
+
+#Audit Python
+[group("Quality")]
+audit_uv:
     echo "== uv audit (best-effort) =="
     uv audit
+
+# Run all audits
+[group("Quality")]
+audit: audit_cargo audit_uv
+
 
 # ── Benchmark ────────────────────────────────────────────────────────────
 
@@ -137,19 +130,66 @@ benchmark:
 
 # ── Build ────────────────────────────────────────────────────────────────
 
+# Build the host wheel into dist/host (release wheels go to dist/).
+[group("Build")]
+build: _clean_host_wheels
+    uv run maturin build --manifest-path rust/crates/pilotwave-bins/Cargo.toml --out {{host_wheel_dir}}
+
 # Build the wheel with the musl Rust binary included.
 [group("Build")]
-build:
+build-release-musl:
     uv run maturin build --release --manifest-path rust/crates/pilotwave-bins/Cargo.toml --target x86_64-unknown-linux-musl --compatibility musllinux_1_2 --auditwheel check --out dist
 
+# Build the release wheel for the glibc (gnu) target. Run on Linux.
+# The manylinux floor is pending the decision in #5.
+[group("Build")]
+build-release-gnu:
+    uv run maturin build --release --manifest-path rust/crates/pilotwave-bins/Cargo.toml --target x86_64-unknown-linux-gnu --compatibility manylinux_2_28 --auditwheel check --out dist
+
+# Build the release wheel for Windows. Run on Windows.
+[group("Build")]
+build-release-windows:
+    uv run maturin build --release --manifest-path rust/crates/pilotwave-bins/Cargo.toml --target x86_64-pc-windows-msvc --out dist
+
+
+# Remove previously built host wheels so dist/host holds exactly one wheel.
+[private]
+[unix]
+_clean_host_wheels:
+    rm -rf {{host_wheel_dir}}
+
+[private]
+[windows]
+_clean_host_wheels:
+    if (Test-Path {{host_wheel_dir}}) { Remove-Item -Recurse -Force {{host_wheel_dir}} }
+
+# Remove installed wave executables from the active virtualenv.
+[private]
+[unix]
+_cleanup:
+    rm -f .venv/bin/pilotwave-*
+
+[private]
+[windows]
+_cleanup:
+    if (Test-Path .venv/Scripts/pilotwave-*) { Remove-Item -Force .venv/Scripts/pilotwave-* }
+
+# Install the single host wheel.
+[private]
+[unix]
+_install_host:
+    uv pip install --force-reinstall --no-deps {{host_wheel_dir}}/*.whl
+
+[private]
+[windows]
+_install_host:
+    Get-ChildItem {{host_wheel_dir}}/*.whl | ForEach-Object { uv pip install --force-reinstall --no-deps $_.FullName }
+
 # Install the built wheel into the current environment (smoke check).
-# `--help` is intentionally DB-free: it only proves the musl binary installs
+# `--help` is intentionally DB-free: it only proves the binary installs
 # and runs. (`status`/`run` need PILOTWAVE_DATABASE_URL + a live Postgres.)
 [group("Build")]
-build-install:
-    just build
-    rm -f .venv/bin/pilotwave-*
-    uv pip install --force-reinstall --no-deps dist/*.whl
-    .venv/bin/pilotwave-email --help
-    .venv/bin/pilotwave-html --help
-    .venv/bin/pilotwave-image --help
+build-install: build _cleanup _install_host
+    {{bin_dir}}/pilotwave-email{{exe_suffix}} --help
+    {{bin_dir}}/pilotwave-html{{exe_suffix}} --help
+    {{bin_dir}}/pilotwave-image{{exe_suffix}} --help

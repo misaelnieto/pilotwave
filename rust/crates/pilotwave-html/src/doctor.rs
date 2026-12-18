@@ -1,5 +1,6 @@
 use pilotwave::config::Env;
 use pilotwave::{DoctorCheck, print_doctor_error, print_doctor_report};
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 
 pub fn run(env: &Env) -> Result<(), pilotwave::CoreError> {
@@ -14,7 +15,7 @@ pub fn run(env: &Env) -> Result<(), pilotwave::CoreError> {
     let mut checks = vec![DoctorCheck::ok("configuration", "loaded from environment")];
 
     // Obscura binary.
-    if !cfg.obscura_bin.exists() {
+    if !pilotwave::fsutil::executable_exists(&cfg.obscura_bin) {
         checks.push(DoctorCheck::fail(
             "obscura binary",
             format!(

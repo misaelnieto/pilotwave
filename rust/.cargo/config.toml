@@ -1,7 +1,8 @@
-# The worker is always compiled for musl to maximize wheel compatibility.
+# The worker is compiled for musl only when the build/release commands ask for
+# it explicitly (`--target x86_64-unknown-linux-musl`), e.g. the justfile
+# `build` recipe and .github/workflows/build-release.yaml. Do not force it
+# globally here: local development (on Windows) must use the host target.
 # Only x86_64 is targeted for now (contract: Linux x86_64 wheels).
-[build]
-target = "x86_64-unknown-linux-musl"
 
 [target.x86_64-unknown-linux-musl]
 # Static musl needs no linker flags here beyond the target's default cc.

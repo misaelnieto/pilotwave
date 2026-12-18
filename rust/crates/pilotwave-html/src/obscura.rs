@@ -52,7 +52,7 @@ impl ObscuraRenderer {
         wait_ms: u64,
     ) -> Result<Vec<u8>, ObscuraError> {
         // Validate binary.
-        if !self.binary.exists() {
+        if !pilotwave::fsutil::executable_exists(&self.binary) {
             return Err(ObscuraError::MissingBinary(self.binary.clone()));
         }
 
@@ -72,7 +72,7 @@ impl ObscuraRenderer {
         let screenshot = temp_dir.join("screenshot.png");
         let _ = std::fs::remove_file(&screenshot);
 
-        let url = format!("file://{}", input_html.display());
+        let url = file_url(&input_html);
         let wait_secs = wait_ms.div_ceil(1000).to_string();
         let timeout_secs = timeout.as_secs().to_string();
 
@@ -96,6 +96,14 @@ impl ObscuraRenderer {
         if let Ok(path) = std::env::var("PATH") {
             cmd.env("PATH", path);
         }
+        // Windows needs a few non-secret variables even after scrubbing:
+        // `SystemRoot` for the loader and `TEMP`/`TMP` for scratch files.
+        #[cfg(windows)]
+        for key in ["SystemRoot", "TEMP", "TMP"] {
+            if let Ok(value) = std::env::var(key) {
+                cmd.env(key, value);
+            }
+        }
         cmd.env("OBSCURA_SHOT_W", viewport.width.to_string());
         cmd.env("OBSCURA_SHOT_H", viewport.height.to_string());
 
@@ -118,6 +126,13 @@ impl ObscuraRenderer {
                 });
             }
         };
+
+        // Windows: the render runs inside a Job Object so a timeout (or any
+        // early return) kills the whole process tree, not only the direct
+        // child. `None` when the OS refuses the assignment: `child.kill()`
+        // still applies.
+        #[cfg(windows)]
+        let job = JobHandle::assign(&child);
 
         // Spawn a task that drains stderr into a bounded buffer (cap 4096)
         // concurrently with waiting for the child, so a child that never
@@ -163,7 +178,8 @@ impl ObscuraRenderer {
                 });
             }
             Err(_) => {
-                // timeout: kill process group
+                // timeout: kill the whole tree (process group on Unix, Job
+                // Object on Windows) before reaping the direct child.
                 #[cfg(unix)]
                 if let Some(pid) = child.id() {
                     unsafe {
@@ -172,6 +188,10 @@ impl ObscuraRenderer {
                         }
                         killpg(pid as i32, 9);
                     }
+                }
+                #[cfg(windows)]
+                if let Some(job) = &job {
+                    job.terminate();
                 }
                 let _ = child.kill().await;
                 return Err(ObscuraError::Timeout);
@@ -201,6 +221,100 @@ impl ObscuraRenderer {
             });
         }
         Ok(png)
+    }
+}
+
+/// `file://` URL for a local path.
+///
+/// Unix: `file:///abs/path` (the path already starts with `/`).
+/// Windows: `file:///C:/dir/input.html` with forward slashes; the naive
+/// `file://C:\dir` form is not a valid URL.
+fn file_url(path: &Path) -> String {
+    #[cfg(unix)]
+    {
+        format!("file://{}", path.display())
+    }
+    #[cfg(windows)]
+    {
+        let mut slashed = path.to_string_lossy().replace('\\', "/");
+        if !slashed.starts_with('/') {
+            slashed.insert(0, '/');
+        }
+        format!("file://{slashed}")
+    }
+}
+
+/// Windows Job Object that owns the render process tree.
+///
+/// `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`: when the last handle closes
+/// (success, error or timeout) every process still assigned to the job
+/// dies, so a timeout cannot leave live children behind.
+#[cfg(windows)]
+struct JobHandle(windows_sys::Win32::Foundation::HANDLE);
+
+// Win32 handles are process-wide values, not thread-affine: the job can be
+// terminated or closed from any thread, so the render future stays `Send`.
+#[cfg(windows)]
+unsafe impl Send for JobHandle {}
+
+#[cfg(windows)]
+impl JobHandle {
+    /// Create the job and assign `child` to it. `None` when the OS refuses
+    /// (e.g. the worker itself already runs inside a non-breakaway job):
+    /// the caller still has `child.kill()` as fallback.
+    fn assign(child: &pilotwave::tokio::process::Child) -> Option<Self> {
+        use windows_sys::Win32::System::JobObjects::{
+            AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+            JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
+            SetInformationJobObject,
+        }; // SAFETY: no security attributes and no name: a private job object.
+        let job = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
+        if job.is_null() {
+            return None;
+        }
+        let handle = JobHandle(job);
+        let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        // SAFETY: `info` is a live struct and its size is passed exactly.
+        let ok = unsafe {
+            SetInformationJobObject(
+                handle.0,
+                JobObjectExtendedLimitInformation,
+                &info as *const _ as *const core::ffi::c_void,
+                std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+            )
+        };
+        if ok == 0 {
+            return None;
+        }
+        // `raw_handle` is `None` once the child has been reaped: nothing to
+        // assign then.
+        let raw = child.raw_handle()?;
+        // SAFETY: both handles are valid for the duration of the call.
+        let ok = unsafe { AssignProcessToJobObject(handle.0, raw) };
+        if ok == 0 {
+            return None;
+        }
+        Some(handle)
+    }
+
+    /// Kill every process in the job (timeout path).
+    fn terminate(&self) {
+        // SAFETY: the job handle is valid.
+        unsafe {
+            windows_sys::Win32::System::JobObjects::TerminateJobObject(self.0, 1);
+        }
+    }
+}
+
+#[cfg(windows)]
+impl Drop for JobHandle {
+    fn drop(&mut self) {
+        // KILL_ON_JOB_CLOSE: closing the last handle kills leftovers.
+        // SAFETY: the handle is owned and closed exactly once.
+        unsafe {
+            windows_sys::Win32::Foundation::CloseHandle(self.0);
+        }
     }
 }
 
@@ -261,11 +375,7 @@ pub fn resolve_output_path(roots: &[PathBuf], raw: &str) -> Result<PathBuf, Obsc
     reject_symlink_components(parent).map_err(policy)?;
     let canon_parent = std::fs::canonicalize(parent)
         .map_err(|e| policy(format!("cannot resolve output parent: {e}")))?;
-    let denied = ["/proc", "/sys", "/dev", "/etc"];
-    if denied
-        .iter()
-        .any(|p| canon_parent == Path::new(p) || canon_parent.starts_with(format!("{p}/")))
-    {
+    if pilotwave::fsutil::is_denied_system_path(&canon_parent) {
         return Err(policy(format!(
             "system path denied: {}",
             canon_parent.display()
@@ -282,13 +392,16 @@ pub fn resolve_output_path(roots: &[PathBuf], raw: &str) -> Result<PathBuf, Obsc
     }
     if !canon_roots
         .iter()
-        .any(|root| canon_parent.starts_with(root))
+        .any(|root| pilotwave::fsutil::path_within(&canon_parent, root))
     {
         return Err(policy(format!("output outside output roots: {raw}")));
     }
     let out = canon_parent.join(file_name);
+    if let Some(reason) = pilotwave::fsutil::windows_unsafe_component(&out) {
+        return Err(policy(format!("output path unsafe: {reason}")));
+    }
     match std::fs::symlink_metadata(&out) {
-        Ok(meta) if meta.file_type().is_symlink() => {
+        Ok(meta) if pilotwave::fsutil::is_link_like(&meta) => {
             return Err(policy(format!("output is a symlink: {raw}")));
         }
         Ok(_) => {}
@@ -301,7 +414,7 @@ pub fn resolve_output_path(roots: &[PathBuf], raw: &str) -> Result<PathBuf, Obsc
 fn reject_symlink_components(path: &Path) -> Result<(), String> {
     for ancestor in path.ancestors() {
         match std::fs::symlink_metadata(ancestor) {
-            Ok(meta) if meta.file_type().is_symlink() => {
+            Ok(meta) if pilotwave::fsutil::is_link_like(&meta) => {
                 return Err(format!("symlink component: {}", ancestor.display()));
             }
             Ok(_) => {}
@@ -318,7 +431,8 @@ fn reject_symlink_components(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Write `bytes` to `path` atomically (temp sibling + rename).
+/// Write `bytes` to `path` atomically (temp sibling + replace; `MoveFileEx`
+/// on Windows because `rename` does not overwrite there).
 pub fn write_atomic(path: &Path, bytes: &[u8], task_id: &str) -> Result<(), ObscuraError> {
     let tmp = path.with_extension(format!("pilotwave-tmp-{}-{}", std::process::id(), task_id));
     std::fs::write(&tmp, bytes).map_err(|e| {
@@ -328,7 +442,7 @@ pub fn write_atomic(path: &Path, bytes: &[u8], task_id: &str) -> Result<(), Obsc
             detail: format!("write output temp: {e}"),
         }
     })?;
-    std::fs::rename(&tmp, path).map_err(|e| {
+    pilotwave::fsutil::rename_replace(&tmp, path).map_err(|e| {
         let _ = std::fs::remove_file(&tmp);
         ObscuraError::Failed {
             code: "",
@@ -337,7 +451,8 @@ pub fn write_atomic(path: &Path, bytes: &[u8], task_id: &str) -> Result<(), Obsc
     })
 }
 
-/// Unique temp workspace; created fresh (0700 best-effort on Unix).
+/// Unique temp workspace; created fresh (0700 best-effort on Unix; on
+/// Windows it inherits the user temp directory ACL).
 pub fn make_temp_workspace(task_id: &str) -> Result<PathBuf, ObscuraError> {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -437,6 +552,25 @@ mod tests {
         assert!(!is_png(b""));
     }
 
+    /// Shared Linux/Windows: replacing an existing destination must work
+    /// (`rename` alone fails on Windows).
+    #[test]
+    fn write_atomic_sobrescribe_destino_existente() {
+        let dir = tempfile_dir("atomic");
+        let out = dir.join("out.bin");
+        std::fs::write(&out, b"viejo").unwrap();
+        write_atomic(&out, b"nuevo", "t1").unwrap();
+        assert_eq!(std::fs::read(&out).unwrap(), b"nuevo");
+        // No temp sibling left behind.
+        let leftovers: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().contains("pilotwave-tmp"))
+            .collect();
+        assert!(leftovers.is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn output_policy_rejects_relative() {
         let root = tempfile_dir("rel");
@@ -456,7 +590,10 @@ mod tests {
         let root = tempfile_dir("ok");
         let out = root.join("thumb.png").to_string_lossy().into_owned();
         let resolved = resolve_output_path(std::slice::from_ref(&root), &out).unwrap();
-        assert_eq!(resolved, root.join("thumb.png"));
+        // `canonicalize` adds the verbatim prefix on Windows: compare
+        // against the canonical root on every platform.
+        let canon_root = std::fs::canonicalize(&root).unwrap();
+        assert_eq!(resolved, canon_root.join("thumb.png"));
     }
 
     #[test]
@@ -475,6 +612,54 @@ mod tests {
         assert!(matches!(res, Err(ObscuraError::MissingBinary(_))));
     }
 
+    /// Windows fixtures: device names, ADS separators and trailing dots are
+    /// aliases for something else, so the output policy rejects them.
+    #[cfg(windows)]
+    #[test]
+    fn output_policy_rechaza_nombres_reservados_en_windows() {
+        let root = tempfile_dir("reserved");
+        for name in ["CON.png", "nul.tar.gz", "x.png:stream", "trailing."] {
+            let out = root.join(name).to_string_lossy().into_owned();
+            assert!(
+                resolve_output_path(std::slice::from_ref(&root), &out).is_err(),
+                "{name} debía rechazarse"
+            );
+        }
+    }
+
+    /// Windows: terminating the Job Object must kill the child (and its
+    /// tree) so a timeout cannot leave live children. Uses `cmd /C ping` as
+    /// a long-lived dummy instead of Obscura (which may not be installed).
+    #[cfg(windows)]
+    #[test]
+    fn job_object_mata_el_hijo_al_terminar() {
+        let rt = rt();
+        rt.block_on(async {
+            let mut cmd = pilotwave::tokio::process::Command::new("cmd");
+            cmd.args(["/C", "ping -n 60 127.0.0.1"])
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null());
+            let mut child = cmd.spawn().expect("spawn cmd");
+            let Some(job) = JobHandle::assign(&child) else {
+                // Inside a non-nested job (some CI sandboxes) the OS
+                // refuses the assignment: nothing to assert there.
+                let _ = child.kill().await;
+                return;
+            };
+            job.terminate();
+            let status =
+                pilotwave::tokio::time::timeout(std::time::Duration::from_secs(10), child.wait())
+                    .await
+                    .expect("the job must kill the child")
+                    .expect("wait");
+            assert!(!status.success());
+        });
+    }
+
+    /// End-to-end render with a fake Obscura. The fake is a POSIX shell
+    /// script, so this only runs on Unix; Windows coverage for the render
+    /// path needs the real Obscura build (issue #16).
+    #[cfg(unix)]
     #[test]
     fn render_with_fake_obscura() {
         let root = tempfile_dir("e2e");

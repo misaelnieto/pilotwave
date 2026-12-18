@@ -6,11 +6,14 @@ pub mod contract;
 pub mod daemon;
 pub mod db;
 pub mod doctor_report;
+pub mod fsutil;
 pub mod heartbeat;
 pub mod log;
 pub mod logging;
 pub mod proc;
 pub mod retry;
+#[cfg(windows)]
+pub(crate) mod win;
 pub mod worker;
 
 pub use db::models::{

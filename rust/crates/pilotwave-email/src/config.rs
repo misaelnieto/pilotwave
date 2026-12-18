@@ -294,14 +294,11 @@ mod tests {
                 .attachment_roots
                 .is_empty()
         );
-        let cfg = config_with(&[("PILOTWAVE_ATTACHMENT_ROOTS", "/a, /b ,")]).unwrap();
-        assert_eq!(
-            cfg.attachment_roots,
-            vec![
-                std::path::PathBuf::from("/a"),
-                std::path::PathBuf::from("/b")
-            ]
-        );
+        let a = std::env::temp_dir().join("pw-att-a");
+        let b = std::env::temp_dir().join("pw-att-b");
+        let raw = format!("{}, {} ,", a.display(), b.display());
+        let cfg = config_with(&[("PILOTWAVE_ATTACHMENT_ROOTS", raw.as_str())]).unwrap();
+        assert_eq!(cfg.attachment_roots, vec![a, b]);
         assert!(config_with(&[("PILOTWAVE_ATTACHMENT_ROOTS", "media/x")]).is_err());
     }
 

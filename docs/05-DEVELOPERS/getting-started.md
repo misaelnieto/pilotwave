@@ -4,15 +4,19 @@
 
 - Python 3.14 (managed by `uv`)
 - Django 6.x (installed from `pyproject.toml`)
-- Rust toolchain with the `x86_64-unknown-linux-musl` target
+- Rust toolchain for the host platform (the `x86_64-unknown-linux-musl`
+  target is only needed for Linux release builds, not for development)
 - Docker with the Compose plugin (development Postgres only)
-- `just`, `uv`, `cargo` (and `rustup` to add the musl target)
+- `just`, `uv`, `cargo`
 - An `obscura` binary on `PATH` (only for the `html` wave)
+
+On Windows, use the MSVC toolchain, PowerShell and Docker Desktop: the
+specifics live in [windows.md](windows.md).
 
 ## Setup
 
 ```bash
-cp .env.example .env
+cp .env.example .env     # PowerShell: Copy-Item .env.example .env
 just pre-install-check   # verifies host tools and .env
 just sync                # uv sync + cargo fetch
 ```
@@ -32,13 +36,17 @@ just pilotwave-html      # html wave binary (cargo run, example/.env.html)
 just test                # Python + Rust tests
 just lint                # ruff + cargo fmt/clippy (read-only)
 just format              # autofix/format both languages
-just build               # wheel with all musl binaries
+just build               # wheel for the host platform
 just build-install       # build, reinstall, smoke-run --help
 just dev-down            # stop local Postgres
 ```
 
+Release wheels are built with `just build-release-musl`,
+`just build-release-gnu` or `just build-release-windows`, each on its own
+host (see [CI and Build](ci-and-build.md)).
+
 No command needs a direct `uv`, `cargo`, `maturin` or `docker compose`
-invocation. `just sync`, `just test`, `just lint` and `just build` run
+invocation. `just sync`, `just test` and `just lint` run
 identically in CI (same recipes, same order). Run `just --list` for the
 full list, including `audit` and `benchmark`.
 
@@ -52,7 +60,8 @@ full list, including `audit` and `benchmark`.
 
 The wave binaries can also be run directly once installed
 (`.venv/bin/pilotwave-email`, `.venv/bin/pilotwave-image`,
-`.venv/bin/pilotwave-html`) or via `cargo run` with
+`.venv/bin/pilotwave-html`; on Windows `.venv\Scripts\pilotwave-*.exe`)
+or via `cargo run` with
 `--manifest-path rust/crates/pilotwave-<wave>/Cargo.toml`.
 
 ## Local operation
@@ -73,7 +82,7 @@ flags are the real binary's; `just` passes them through:
 ```bash
 just pilotwave-email run --id <UUID>   # drain one specific task
 just pilotwave-email run --fg          # persistent foreground loop (Ctrl-C stops)
-just pilotwave-email run --bg          # detached daemon (writes PILOTWAVE_PID_FILE)
+just pilotwave-email run --bg          # detached daemon (Unix only for now)
 just pilotwave-email list ready        # ready | running | done | failed | orphans
 just pilotwave-email list failed --limit 10 --offset 0
 just pilotwave-email inspect <UUID>    # every column of one queue row
@@ -83,10 +92,12 @@ just pilotwave-email doctor            # wave preflight checks
 just pilotwave-email stop             # stop the --bg daemon
 ```
 
-`status`, `run`, `list`, `inspect` and `is-alive` need
+`run --bg` is not supported on Windows yet (issue #17): use `run --fg`
+under a supervisor there. `status`, `run`, `list`, `inspect` and `is-alive` need
 `PILOTWAVE_DATABASE_URL` plus a live Postgres; the read-only ones reuse
 `PILOTWAVE_DATABASE_URL_RO` when it is set. `log` and `stop` never touch
-the database (`stop` only signals the daemon via `PILOTWAVE_PID_FILE`).
+the database (`stop` only signals the daemon via `PILOTWAVE_PID_FILE`,
+after checking that the pidfile holder's `argv[0]` names a wave binary).
 `inspect --show-pii` prints full PII (recipients, bodies, traceback)
 and is operators-only. Run any binary with `--help`
 (`just pilotwave-email --help`) for the full flag reference.

@@ -22,6 +22,8 @@ describe intent and decisions; the executable contract is in
 - [example/README.md](../example/README.md) — the runnable demo app.
 - [contracts/CONTRACT.md](../contracts/CONTRACT.md) — the Python/Rust
   boundary contract.
+- [05-DEVELOPERS/windows.md](05-DEVELOPERS/windows.md) — building and
+  testing on Windows.
 
 ## Conventions
 

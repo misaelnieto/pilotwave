@@ -1,6 +1,6 @@
 """Structural payload validation: fail before the INSERT, Rust stays final."""
 
-import os
+import errno
 from types import SimpleNamespace
 
 import pytest
@@ -119,10 +119,19 @@ def test_image_rejects_path_outside_read_roots(roots, tmp_path):
         )
 
 
+def _symlink_or_skip(target, link, *, target_is_directory=False):
+    try:
+        link.symlink_to(target, target_is_directory=target_is_directory)
+    except OSError as exc:
+        if exc.errno in {errno.EPERM, errno.EACCES} or getattr(exc, 'winerror', None) == 1314:
+            pytest.skip('creating symlinks requires privileges on this host')
+        raise
+
+
 def test_image_rejects_symlink_component(roots, tmp_path):
     outside = tmp_path / 'outside'
     outside.mkdir()
-    (roots.read / 'link').symlink_to(outside, target_is_directory=True)
+    _symlink_or_skip(outside, roots.read / 'link', target_is_directory=True)
     with pytest.raises(InvalidTask, match='symlink'):
         validate_task_payload(
             TASK_PATH_IMAGE_THUMBNAIL,
@@ -134,7 +143,7 @@ def test_image_rejects_symlink_component(roots, tmp_path):
 def test_image_rejects_output_symlink(roots, tmp_path):
     target = tmp_path / 'target.png'
     target.write_bytes(b'')
-    os.symlink(target, roots.write / 'output.png')
+    _symlink_or_skip(target, roots.write / 'output.png')
     with pytest.raises(InvalidTask, match='symlink'):
         validate_task_payload(TASK_PATH_IMAGE_THUMBNAIL, (), _thumbnail_payload(roots))
 

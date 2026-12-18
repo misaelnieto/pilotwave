@@ -17,7 +17,7 @@ and business rules; a set of small, specialized Rust workers owns execution.
 ## Overview
 
 ```text
- Host Django project                pilotwave-email / pilotwave-image / pilotwave-html (musl)
+ Host Django project                pilotwave-email / pilotwave-image / pilotwave-html (Rust)
  ┌──────────────────┐               ┌────────────────────────┐
  │ producer app     │               │ claim (SKIP LOCKED)    │
  │ django.tasks ────┼── Postgres ───┤ validate payload       │
@@ -70,9 +70,9 @@ The workspace provides one core library plus one binary per wave:
 Each binary claims rows from `django_tasks_database_dbtaskresult`, validates
 the payload against `contracts/CONTRACT.md`, and finalizes the row. Obscura
 (`PILOTWAVE_OBSCURA_BIN`) is an external process used only by
-`pilotwave-html`. The binaries are compiled for
-`x86_64-unknown-linux-musl` and shipped inside the Python wheel via the
-`pilotwave-bins` aggregator crate.
+`pilotwave-html`. The binaries are x86_64: Linux musl and gnu, and Windows
+MSVC. They ship inside the Python wheel via the `pilotwave-bins` aggregator
+crate.
 
 ### Contract (`contracts/`)
 
@@ -118,6 +118,16 @@ queue and task-path scoping), not physical.
 
 ## Platform
 
-Wheels target Linux x86_64 only. The Rust target is hardcoded to musl in
-`rust/.cargo/config.toml` for maximum compatibility. Each wave is a separate
-process with its own pid/log/env files; there is no supervisor process in v1.
+The target matrix is x86_64 only: Linux musl, Linux gnu and Windows MSVC.
+Musl is selected explicitly by the build/release commands
+(`--target x86_64-unknown-linux-musl`); `rust/.cargo/config.toml` no longer
+forces it, so local builds use the host target. The Rust core builds on
+Windows (`x86_64-pc-windows-msvc`), where `run --fg`, `status`, `is-alive`,
+`stop`, pidfile/lock handling, path policy, atomic writes and process
+metrics work. `run --bg` is not supported on Windows yet (issue #17) and
+fails with a clear message. Permissions there are a documented no-op
+(inherited ACLs); the path policy is case-insensitive and rejects
+junctions/reparse points, reserved device names and alternate data streams.
+See [Windows Development](../05-DEVELOPERS/windows.md) for details. Each wave
+is a separate process with its own pid/log/env files; there is no supervisor
+process in v1.

@@ -109,15 +109,16 @@ mod tests {
 
     #[test]
     fn from_env_output_roots() {
-        let cfg = HtmlConfig::from_env(&test_env(&[("PILOTWAVE_OBSCURA_OUTPUT_ROOTS", "/a, /b")]))
-            .unwrap();
-        assert_eq!(
-            cfg.output_roots,
-            vec![
-                std::path::PathBuf::from("/a"),
-                std::path::PathBuf::from("/b")
-            ]
-        );
+        // Platform-absolute roots: `/a` is not absolute on Windows.
+        let a = std::env::temp_dir().join("pw-html-out-a");
+        let b = std::env::temp_dir().join("pw-html-out-b");
+        let raw = format!("{}, {}", a.display(), b.display());
+        let cfg = HtmlConfig::from_env(&test_env(&[(
+            "PILOTWAVE_OBSCURA_OUTPUT_ROOTS",
+            raw.as_str(),
+        )]))
+        .unwrap();
+        assert_eq!(cfg.output_roots, vec![a, b]);
     }
 
     #[test]

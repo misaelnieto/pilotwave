@@ -11,7 +11,6 @@ description = "Common execution infrastructure and CLI behavior for Pilotwave wo
 [dependencies]
 clap.workspace = true
 dotenvy.workspace = true
-libc.workspace = true
 serde = { version = "1", features = ["derive"] }
 serde_json.workspace = true
 rich_rust.workspace = true
@@ -19,4 +18,16 @@ sqlx.workspace = true
 time.workspace = true
 tokio.workspace = true
 # Keep this crate free of domain dependencies (lettre/image/mrml/Obscura).
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+    "Win32_System_ProcessStatus",
+    "Win32_System_Threading",
+] }
 

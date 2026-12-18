@@ -378,21 +378,45 @@ fn optional_absolute(env: &Env, name: &str) -> Result<Option<PathBuf>, String> {
     }
 }
 
-/// Validate a root path: reject `/`, the user's home directory, and
-/// symlinked roots (fail-closed path policy).
+/// Validate a root path: reject filesystem roots, the user's home
+/// directory, symlinked/junction roots and (on Windows) reserved names
+/// (fail-closed path policy).
 pub fn validate_root(root: &std::path::Path) -> Result<(), String> {
+    #[cfg(unix)]
     if root == std::path::Path::new("/") {
         return Err("root must not be '/'".to_owned());
     }
+    #[cfg(windows)]
+    {
+        // `C:\` or `\\server\share`: nothing below the root itself.
+        if root.has_root()
+            && !root
+                .components()
+                .any(|c| matches!(c, std::path::Component::Normal(_)))
+        {
+            return Err(format!(
+                "root must not be a drive/share root: {}",
+                root.display()
+            ));
+        }
+        if let Some(reason) = crate::fsutil::windows_unsafe_component(root) {
+            return Err(format!("root has an unsafe name: {reason}"));
+        }
+    }
     if let Some(home) = std::env::home_dir()
-        && root == home
+        && crate::fsutil::paths_eq(root, &home)
     {
         return Err("root must not be the home directory".to_owned());
     }
     if let Ok(meta) = std::fs::symlink_metadata(root)
-        && meta.file_type().is_symlink()
+        && crate::fsutil::is_link_like(&meta)
     {
-        return Err(format!("root must not be a symlink: {}", root.display()));
+        let kind = if cfg!(windows) {
+            "symlink or junction"
+        } else {
+            "symlink"
+        };
+        return Err(format!("root must not be a {kind}: {}", root.display()));
     }
     Ok(())
 }
@@ -594,20 +618,65 @@ mod tests {
         let cfg = DbConfig::from_env(&test_env(&[])).unwrap();
         assert_eq!(cfg.pid_file, None);
         assert_eq!(cfg.log_file, None);
+        // Platform-absolute: `/run/...` is not absolute on Windows.
+        let base = std::env::temp_dir();
+        let pid = base.join("pilotwave-worker.pid");
+        let log = base.join("pilotwave-worker.log");
+        let pid_raw = pid.to_string_lossy().into_owned();
+        let log_raw = log.to_string_lossy().into_owned();
         let cfg = DbConfig::from_env(&test_env(&[
-            ("PILOTWAVE_PID_FILE", "/run/pilotwave-worker.pid"),
-            ("PILOTWAVE_LOG_FILE", "/var/log/pilotwave-worker.log"),
+            ("PILOTWAVE_PID_FILE", pid_raw.as_str()),
+            ("PILOTWAVE_LOG_FILE", log_raw.as_str()),
         ]))
         .unwrap();
-        assert_eq!(
-            cfg.pid_file,
-            Some(std::path::PathBuf::from("/run/pilotwave-worker.pid"))
-        );
-        assert_eq!(
-            cfg.log_file,
-            Some(std::path::PathBuf::from("/var/log/pilotwave-worker.log"))
-        );
+        assert_eq!(cfg.pid_file, Some(pid));
+        assert_eq!(cfg.log_file, Some(log));
         assert!(DbConfig::from_env(&test_env(&[("PILOTWAVE_PID_FILE", "relativa.pid")])).is_err());
+    }
+
+    #[test]
+    fn validate_root_rechaza_raices_peligrosas_y_acepta_un_root_normal() {
+        // Filesystem root: always rejected.
+        #[cfg(unix)]
+        assert!(validate_root(std::path::Path::new("/")).is_err());
+        #[cfg(windows)]
+        assert!(validate_root(std::path::Path::new(r"C:\")).is_err());
+        // Home directory: rejected (case-insensitive on Windows).
+        if let Some(home) = std::env::home_dir() {
+            assert!(validate_root(&home).is_err());
+            #[cfg(windows)]
+            {
+                let shouted = std::path::PathBuf::from(home.to_string_lossy().to_uppercase());
+                assert!(validate_root(&shouted).is_err());
+            }
+        }
+        // A plain owned directory is accepted.
+        let dir = std::env::temp_dir().join(format!(
+            "pw-root-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(validate_root(&dir), Ok(()));
+        #[cfg(windows)]
+        assert!(validate_root(std::path::Path::new(r"C:\tmp\CON")).is_err());
+        // Symlinked (or junctioned) roots are rejected when the link exists.
+        let link = dir.with_extension("link");
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&dir, &link).unwrap();
+            assert!(validate_root(&link).is_err());
+            std::fs::remove_file(&link).unwrap();
+        }
+        #[cfg(windows)]
+        if std::os::windows::fs::symlink_dir(&dir, &link).is_ok() {
+            assert!(validate_root(&link).is_err());
+            std::fs::remove_dir(&link).unwrap();
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -625,26 +694,23 @@ mod tests {
 
     #[test]
     fn is_alive_solo_con_reader_sin_worker_ni_smtp() {
+        // Platform-absolute pid path: `/run/...` is not absolute on Windows.
+        let pid = std::env::temp_dir().join("pilotwave-worker.pid");
+        let pid_raw = pid.to_string_lossy().into_owned();
         let probe = IsAliveConfig::from_env(&Env {
             values: vec![
                 (
                     "PILOTWAVE_DATABASE_URL_RO".to_owned(),
                     "postgres://reader:lector@127.0.0.1/db".to_owned(),
                 ),
-                (
-                    "PILOTWAVE_PID_FILE".to_owned(),
-                    "/run/pilotwave-worker.pid".to_owned(),
-                ),
+                ("PILOTWAVE_PID_FILE".to_owned(), pid_raw),
             ],
             read_process_env: false,
         })
         .unwrap();
         assert_eq!(probe.database_url, "postgres://reader:lector@127.0.0.1/db");
         assert_eq!(probe.database_url_var, "PILOTWAVE_DATABASE_URL_RO");
-        assert_eq!(
-            probe.pid_file,
-            Some(std::path::PathBuf::from("/run/pilotwave-worker.pid"))
-        );
+        assert_eq!(probe.pid_file, Some(pid));
     }
 
     #[test]
