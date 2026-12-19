@@ -43,7 +43,8 @@ just dev-down            # stop local Postgres
 
 Release wheels are built with `just build-release-musl`,
 `just build-release-gnu` or `just build-release-windows`, each on its own
-host (see [CI and Build](ci-and-build.md)).
+host (the gnu wheel inside the `manylinux_2_34` container; see
+[CI and Build](ci-and-build.md)).
 
 No command needs a direct `uv`, `cargo`, `maturin` or `docker compose`
 invocation. `just sync`, `just test` and `just lint` run
