@@ -82,3 +82,65 @@ jobs:
       - name: Build release wheel (Windows)
         if: runner.os == 'Windows'
         run: just build-release-windows
+
+      # The release artifact for Linux/musl, built on the platform that ships
+      # it (musl-tools + the musl target are installed above).
+      - name: Build release wheel (musl)
+        if: runner.os == 'Linux'
+        run: just build-release-musl
+
+      # The musl binaries are static: they run on the glibc runner as-is.
+      - name: Smoke-test the musl wheel binaries (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          uv pip install --force-reinstall --no-deps dist/*.whl
+          .venv/bin/pilotwave-email --help
+          .venv/bin/pilotwave-image --help
+          .venv/bin/pilotwave-html --help
+
+  # The gnu wheel must be linked against glibc 2.34, so it is built inside the
+  # matching manylinux image, never on a newer host (ADR-006).
+  wheel-gnu:
+    name: Release wheel (gnu, manylinux_2_34)
+    runs-on: ubuntu-latest
+    container: quay.io/pypa/manylinux_2_34_x86_64
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Use the image's CPython 3.14
+        run: echo "/opt/python/cp314-cp314/bin" >> "$GITHUB_PATH"
+
+      - name: Install Rust toolchain (gnu target)
+        uses: actions-rust-lang/setup-rust-toolchain@v2
+        with:
+          toolchain: stable
+
+      - name: Install maturin
+        run: pip install "maturin>=1.9,<2.0"
+
+      # A manylinux tag is only honest if the host glibc is the floor.
+      - name: Verify the container glibc
+        run: |
+          ldd --version | head -n1
+          ldd --version | head -n1 | grep -q '2\.34' || { echo "expected glibc 2.34"; exit 1; }
+
+      # Mirrors `just build-release-gnu`. The recipe's `uv run` would sync the
+      # whole Django project inside the container, so the container job calls
+      # maturin directly with the same flags.
+      - name: Build gnu wheel
+        run: |
+          maturin build --release \
+            --manifest-path rust/crates/pilotwave-bins/Cargo.toml \
+            --target x86_64-unknown-linux-gnu \
+            --compatibility manylinux_2_34 \
+            --auditwheel check \
+            --out dist
+
+      - name: Smoke-test the gnu wheel binaries
+        run: |
+          pip install --prefix .smoke --no-deps dist/*.whl
+          .smoke/bin/pilotwave-email --help
+          .smoke/bin/pilotwave-image --help
+          .smoke/bin/pilotwave-html --help

@@ -65,7 +65,7 @@ choose the target explicitly:
 | --- | --- | --- |
 | `just build` | any | host-native |
 | `just build-release-musl` | Linux | `x86_64-unknown-linux-musl` (`musllinux_1_2`) |
-| `just build-release-gnu` | Linux | `x86_64-unknown-linux-gnu` (`manylinux_2_28`, pending #5) |
+| `just build-release-gnu` | Linux | `x86_64-unknown-linux-gnu` (`manylinux_2_34`) |
 | `just build-release-windows` | Windows | `x86_64-pc-windows-msvc` |
 
 ## Tests
@@ -116,7 +116,6 @@ doctor` reports a missing Obscura binary cleanly; install it or set
 
 ## Pending decisions and issues
 
-- #5: glibc floor for the gnu wheel (`manylinux_2_28` is provisional).
 - #6/#24: release workflow redesign (multi-target wheels plus sdist).
 - #17: `run --bg` on Windows.
 - #28: benchmark on Windows (the benchmark script is POSIX shell).

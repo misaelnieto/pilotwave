@@ -137,14 +137,18 @@ build: _clean_host_wheels
 
 # Build the wheel with the musl Rust binary included.
 [group("Build")]
-build-release-musl:
+[unix]
+build-release-musl: _check_musl_toolchain
     uv run maturin build --release --manifest-path rust/crates/pilotwave-bins/Cargo.toml --target x86_64-unknown-linux-musl --compatibility musllinux_1_2 --auditwheel check --out dist
 
-# Build the release wheel for the glibc (gnu) target. Run on Linux.
-# The manylinux floor is pending the decision in #5.
+# Build the release wheel for the glibc (gnu) target. Run on Linux inside
+# the manylinux_2_34 container (quay.io/pypa/manylinux_2_34_x86_64) or on a
+# host with glibc <= 2.34: the manylinux tag is only honest when the binary
+# is linked against that glibc (ADR-006).
 [group("Build")]
-build-release-gnu:
-    uv run maturin build --release --manifest-path rust/crates/pilotwave-bins/Cargo.toml --target x86_64-unknown-linux-gnu --compatibility manylinux_2_28 --auditwheel check --out dist
+[unix]
+build-release-gnu: _check_glibc_2_34
+    uv run maturin build --release --manifest-path rust/crates/pilotwave-bins/Cargo.toml --target x86_64-unknown-linux-gnu --compatibility manylinux_2_34 --auditwheel check --out dist
 
 # Build the release wheel for Windows. Run on Windows.
 [group("Build")]
@@ -162,6 +166,40 @@ _clean_host_wheels:
 [windows]
 _clean_host_wheels:
     if (Test-Path {{host_wheel_dir}}) { Remove-Item -Recurse -Force {{host_wheel_dir}} }
+
+# Fail early when the musl toolchain is missing: the wheel must link against
+# musl, not the host libc (musllinux_1_2; ADR-006).
+[private]
+[unix]
+_check_musl_toolchain:
+    #!/usr/bin/env bash
+    if ! command -v musl-gcc >/dev/null 2>&1; then
+        echo "musl-gcc not found: install musl-tools or build inside the musllinux_1_2 image (ADR-006)" >&2
+        exit 1
+    fi
+    if [[ ! -d "$(rustc --print sysroot)/lib/rustlib/x86_64-unknown-linux-musl" ]]; then
+        echo "Rust target x86_64-unknown-linux-musl not installed: rustup target add x86_64-unknown-linux-musl" >&2
+        exit 1
+    fi
+
+# Fail when the host glibc is newer than the manylinux_2_34 floor: a wheel
+# linked there would carry a dishonest tag. Build inside the official
+# container instead: quay.io/pypa/manylinux_2_34_x86_64 (ADR-006).
+[private]
+[unix]
+_check_glibc_2_34:
+    #!/usr/bin/env bash
+    glibc=$(ldd --version 2>/dev/null | head -n1 | grep -oE '[0-9]+\.[0-9]+$' | head -n1 || true)
+    if [[ -z "$glibc" ]]; then
+        echo "cannot determine host glibc: build the gnu wheel inside quay.io/pypa/manylinux_2_34_x86_64 (ADR-006)" >&2
+        exit 1
+    fi
+    newest=$(printf '%s\n2.34\n' "$glibc" | sort -V | tail -n1)
+    if [[ "$newest" != "2.34" ]]; then
+        echo "host glibc $glibc is newer than 2.34: the manylinux_2_34 tag would be dishonest" >&2
+        echo "build inside quay.io/pypa/manylinux_2_34_x86_64 (ADR-006)" >&2
+        exit 1
+    fi
 
 # Remove installed wave executables from the active virtualenv.
 [private]

@@ -114,7 +114,7 @@ and contract that govern them.
 - **R-OPS-1** Each wave runs as an independent process with pid/log/env
   files; no supervisor in v1.
 - **R-OPS-2** Wheels target x86_64: Linux musl, Linux gnu and Windows MSVC
-  (matrix tracked in #5/#21).
+  (ADR-006; matrix tracked in #21).
 - **R-OPS-3** Read-only commands must not require wave runtime config
   (SMTP, Obscura).
 

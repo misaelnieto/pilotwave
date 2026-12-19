@@ -118,8 +118,13 @@ queue and task-path scoping), not physical.
 
 ## Platform
 
-The target matrix is x86_64 only: Linux musl, Linux gnu and Windows MSVC.
-Musl is selected explicitly by the build/release commands
+The target matrix is x86_64 only: Linux musl, Linux gnu and Windows MSVC
+(see ADR-006 for the support policy and glibc floor). Release wheels are
+tagged `musllinux_1_2_x86_64`, `manylinux_2_34_x86_64` and `win_amd64`; the
+gnu wheel is built in the official `manylinux_2_34` container against glibc
+2.34, so it installs on glibc >= 2.34 hosts (RHEL 9+, Ubuntu 22.04+, Debian
+12+), while the static musl wheel covers Alpine and serves older hosts
+out-of-band. Musl is selected explicitly by the build/release commands
 (`--target x86_64-unknown-linux-musl`); `rust/.cargo/config.toml` no longer
 forces it, so local builds use the host target. The Rust core builds on
 Windows (`x86_64-pc-windows-msvc`), where `run --fg`, `status`, `is-alive`,
