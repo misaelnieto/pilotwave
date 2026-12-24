@@ -24,10 +24,10 @@ __all__ = [
 def _detect_version() -> str:
     """Return the installed distribution version.
 
-    ``pyproject.toml`` is the single source of truth; semantic-release bumps
-    it (together with the Rust crates) on every release, so the version is
-    read from the installed dist metadata instead of being hardcoded here
-    (which would drift, as it did at ``0.1.0``).
+    ``rust/Cargo.toml`` ``[workspace.package].version`` is the single source
+    of truth: maturin derives the wheel metadata and filename from it, so the
+    version is read from the installed distribution metadata instead of being
+    hardcoded here (which would drift, as it did at ``0.1.0``).
     """
     try:
         return version('pilotwave')

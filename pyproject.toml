@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "pilotwave"
-version = "1.0.0"
+dynamic = ["version"]
 description = "Django 6.x task producer + Rust worker for low-memory email delivery (Postgres queue, no broker)"
 readme = "README.md"
 authors = [
@@ -48,7 +48,6 @@ dev = [
     "pytest>=9.0",
     "pytest-django>=4.12",
     "ruff>=0.16.0",
-    "python-semantic-release>=9.0.0",
     "pydantic>=2.14.4",
     "pillow>=13.0.0",
 ]
@@ -66,6 +65,9 @@ python-source = "python"
 manifest-path = "rust/crates/pilotwave-bins/Cargo.toml"
 module-name = "pilotwave"
 sdist-generator = "git"
+# Refuse to rewrite Cargo.lock during a release build: the lockfile is
+# verified before building (ADR-007).
+locked = true
 include = [
   { path = "rust/crates/pilotwave-email/**/*", format = "sdist" },
   { path = "rust/crates/pilotwave-image/**/*", format = "sdist" },
@@ -89,36 +91,3 @@ select = ["E", "F", "I", "UP", "B", "DJ", "RET", "SIM"]
 
 [tool.ruff.format]
 quote-style = "single"
-
-# =============================================================================
-# Semantic Release Configuration (python-semantic-release, conventional commits)
-# Receta: igual que backoffice_tramites. Solo se ejecuta desde
-# .github/workflows/build-release.yaml (disparo manual).
-# version_toml sincroniza pyproject + workspace root en cada release
-# para que el job de build pueda verificar que no hay drift de versión.
-# =============================================================================
-[tool.semantic_release]
-version_toml = [
-    "pyproject.toml:project.version",
-    "rust/Cargo.toml:workspace.package.version",
-]
-version_variables = []
-branch = "main"
-commit_version_number = true
-tag_format = "v{version}"
-upload_to_release = true
-build_command = "echo 'No build step required'"
-major_on_zero = false
-
-[tool.semantic_release.commit_parser_options]
-# Conventional Commits specification
-allowed_tags = ["build", "chore", "ci", "docs", "feat", "fix", "perf", "refactor", "revert", "style", "test"]
-minor_tags = ["feat"]
-patch_tags = ["fix", "perf", "docs", "style", "refactor", "build", "ci", "chore", "revert", "test"]
-
-[tool.semantic_release.remote]
-token = { env = "GITHUB_TOKEN" }
-type = "github"
-
-[tool.semantic_release.publish]
-dist_glob_patterns = ["dist/*"]
