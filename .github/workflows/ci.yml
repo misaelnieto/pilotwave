@@ -64,6 +64,17 @@ jobs:
       - name: Prerequisites
         run: just pre-install-check
 
+      # Version/lockfile drift check must run before lint/sync, with
+      # non-healing uv flags (the recipe uses --locked --no-sync), and must
+      # leave tracked files untouched.
+      - name: Check release version consistency
+        shell: bash
+        run: |
+          set -euo pipefail
+          git diff --exit-code
+          just release-check
+          git diff --exit-code
+
       - name: Lint
         run: just lint
 

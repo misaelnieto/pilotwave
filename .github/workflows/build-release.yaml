@@ -1,261 +1,1333 @@
 name: Build & Release
 
+# ADR-007: pushing an annotated vX.Y.Z tag is the approval. The workflow never
+# creates, moves or deletes tags, commits, or bumps versions.
 on:
-  workflow_dispatch:
-    inputs:
-      bump_level:
-        description: 'Bump level (auto = from conventional commits; current = publish version already in pyproject/Cargo without bump)'
-        type: choice
-        options: [auto, major, minor, patch, current]
-        default: auto
-      dry_run:
-        description: 'Only print the version without publishing'
-        type: boolean
-        default: false
+  push:
+    tags:
+      - 'v*'
 
 # Least privilege by default; each job declares its own.
 permissions: {}
 
+# One release at a time (ADR-007 section 3).
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 jobs:
-  release:
-    name: Semantic Release
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write # push version commit + tag v{version}
-    outputs:
-      version: ${{ steps.semantic.outputs.version }}
-      new_release_published: ${{ steps.semantic.outputs.new_release_published }}
-
-    steps:
-      - name: Validate push prerequisites
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          if [ -z "$GITHUB_TOKEN" ]; then
-            echo "::error::GITHUB_TOKEN is empty. The version commit + tag push is done by python-semantic-release with its own token ([tool.semantic_release.remote] token = GITHUB_TOKEN)."
-            exit 1
-          fi
-          echo "GITHUB_TOKEN present. Requirement: Settings → Actions → General → Workflow permissions = 'Read and write permissions' (if Read-only, the tag push will fail)."
-
-      - uses: actions/checkout@v7
-        with:
-          # semantic-release needs full tags + history
-          fetch-depth: 0
-          persist-credentials: false
-
-      - name: Install uv
-        uses: astral-sh/setup-uv@v10.4.0
-        with:
-          enable-cache: true
-
-      - name: Install dependencies
-        run: uv sync --group dev --frozen
-
-      - name: Run semantic-release
-        id: semantic
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          BUMP_LEVEL: ${{ inputs.bump_level }}
-          DRY_RUN: ${{ inputs.dry_run }}
-        run: |
-          BUMP_FLAG=""
-          case "$BUMP_LEVEL" in
-            major) BUMP_FLAG="--major" ;;
-            minor) BUMP_FLAG="--minor" ;;
-            patch) BUMP_FLAG="--patch" ;;
-            current) BUMP_FLAG="CURRENT" ;;
-          esac
-
-          if [ "$DRY_RUN" = "true" ]; then
-            if [ "$BUMP_LEVEL" = "current" ]; then
-              VERSION=$(python3 -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")
-              echo "DRY RUN — current version that would be published: $VERSION"
-            else
-              echo "DRY RUN — version that would be published:"
-              # --print computes the bump without commit, tag or push
-              # shellcheck disable=SC2086
-              uv run semantic-release version $BUMP_FLAG --print
-            fi
-            echo "version=" >> $GITHUB_OUTPUT
-            echo "new_release_published=false" >> $GITHUB_OUTPUT
-            exit 0
-          fi
-
-          if [ "$BUMP_LEVEL" = "current" ]; then
-            PY_VER=$(python3 -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")
-            CARGO_VER=$(python3 -c "import tomllib; print(tomllib.load(open('rust/Cargo.toml','rb'))['workspace']['package']['version'])")
-            if [ "$PY_VER" != "$CARGO_VER" ]; then
-              echo "::error::version drift: pyproject=$PY_VER cargo=$CARGO_VER"
-              exit 1
-            fi
-            VERSION="$PY_VER"
-            TAG="v$VERSION"
-
-            if gh release view "$TAG" >/dev/null 2>&1; then
-              echo "Release $TAG already exists; nothing to publish."
-              echo "version=$VERSION" >> $GITHUB_OUTPUT
-              echo "new_release_published=false" >> $GITHUB_OUTPUT
-              exit 0
-            fi
-
-            if ! git rev-parse "$TAG" >/dev/null 2>&1; then
-              git tag -a "$TAG" -m "Release $VERSION"
-            fi
-            if ! git ls-remote --tags origin "$TAG" | grep -q "refs/tags/$TAG"; then
-              git remote set-url origin "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
-              git push origin "$TAG"
-            fi
-
-            echo "version=$VERSION" >> $GITHUB_OUTPUT
-            echo "new_release_published=true" >> $GITHUB_OUTPUT
-            exit 0
-          fi
-
-          PREV_TAG=$(git describe --tags --abbrev=0 2>/dev/null || echo "")
-          # shellcheck disable=SC2086
-          uv run semantic-release version $BUMP_FLAG
-          NEW_TAG=$(git describe --tags --abbrev=0 2>/dev/null || echo "")
-
-          if [ -n "$NEW_TAG" ] && [ "$PREV_TAG" != "$NEW_TAG" ]; then
-            VERSION=$(echo "$NEW_TAG" | sed 's/^v//')
-            echo "version=$VERSION" >> $GITHUB_OUTPUT
-            echo "new_release_published=true" >> $GITHUB_OUTPUT
-          else
-            echo "No new release to publish (no conventional commits since $PREV_TAG)"
-            echo "new_release_published=false" >> $GITHUB_OUTPUT
-          fi
-
-  build:
-    name: Build wheel (musl) + sdist
-    needs: release
-    if: needs.release.outputs.new_release_published == 'true'
+  verify:
+    name: Verify tag, version and publication state
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      actions: write # upload dists artifact
+    outputs:
+      version: ${{ steps.state.outputs.version }}
+      tag: ${{ steps.state.outputs.tag }}
+      commit: ${{ steps.state.outputs.commit }}
+      state: ${{ steps.state.outputs.state }}
+      needs_build: ${{ steps.state.outputs.needs_build }}
+      published_exists: ${{ steps.state.outputs.published_exists }}
 
     steps:
-      # Checkout the freshly created TAG (not the workflow SHA nor main
-      # LATEST): semantic-release pushes chore(release) x.y.z in the previous
-      # job; building from the tag freezes the released version and is immune
-      # to intermediate pushes to main.
-      - uses: actions/checkout@v7
+      - name: Checkout the tag event commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: v${{ needs.release.outputs.version }}
-          # The build only verifies versions and compiles: a snapshot is enough.
+          ref: ${{ github.ref }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      # Do not rely on checkout defaults: fetch the annotated tag object and
+      # origin/main explicitly. TAG is passed through env only and validated
+      # against the strict release regex before any git ref use.
+      - name: Fetch tag object and origin/main
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Tag '$TAG' does not match ^v[0-9]+\\.[0-9]+\\.[0-9]+$"
+            exit 1
+          fi
+          git fetch --force --no-tags origin "refs/tags/$TAG:refs/tags/$TAG"
+          git fetch --force origin "refs/heads/main:refs/remotes/origin/main"
+          echo "tag type: $(git cat-file -t "refs/tags/$TAG")"
+          echo "tag commit: $(git rev-parse --verify "refs/tags/$TAG^{commit}")"
+          echo "origin/main: $(git rev-parse --verify refs/remotes/origin/main)"
+
+      - name: Install just
+        uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+
+      - name: Validate version, tag, commit and PyPI monotonicity
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Tag '$TAG' does not match ^v[0-9]+\\.[0-9]+\\.[0-9]+$"
+            exit 1
+          fi
+          just release-check "$TAG" --require-main --check-pypi
+          # release-check must not heal version files or lockfiles.
+          git diff --exit-code
+
+      # Computes state from durable, read-token-visible evidence only: PyPI JSON
+      # for the version and the published GitHub Release record. Draft Releases
+      # are not visible with contents: read, so drafts are never classified here;
+      # the privileged draft job inspects drafts with contents: write.
+      # Outputs are derived from the validated tag.
+      - name: Classify publication state
+        id: state
+        env:
+          TAG: ${{ github.ref_name }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Tag '$TAG' does not match ^v[0-9]+\\.[0-9]+\\.[0-9]+$"
+            exit 1
+          fi
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          import subprocess
+          import sys
+          import urllib.error
+          import urllib.request
+
+          tag = os.environ["TAG"]
+          if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag):
+              sys.exit(f"ERROR: invalid tag {tag!r}")
+          version = tag[1:]
+
+          proc = subprocess.run(
+              ["git", "rev-parse", "--verify", f"refs/tags/{tag}^{{commit}}"],
+              capture_output=True,
+              text=True,
+          )
+          if proc.returncode != 0:
+              sys.exit(f"ERROR: cannot resolve peeled commit for {tag}: {proc.stderr.strip()}")
+          commit = proc.stdout.strip()
+
+          # PyPI version endpoint: 404 means zero files for this version.
+          url = f"https://pypi.org/pypi/pilotwave/{version}/json"
+          try:
+              request = urllib.request.Request(
+                  url,
+                  headers={
+                      "Accept": "application/json",
+                      "User-Agent": "pilotwave-release-workflow",
+                  },
+              )
+              with urllib.request.urlopen(request, timeout=30) as response:
+                  pypi = json.load(response)
+              pypi_files = [entry["filename"] for entry in pypi.get("urls", [])]
+          except urllib.error.HTTPError as exc:
+              if exc.code == 404:
+                  pypi_files = []
+              else:
+                  sys.exit(f"ERROR: PyPI query failed with HTTP {exc.code}: {url}")
+          except Exception as exc:  # noqa: BLE001 - fail closed on any network error
+              sys.exit(f"ERROR: PyPI query failed for {url}: {exc}")
+
+          # GitHub published Release detection via gh (GH_REPO/GH_TOKEN from env;
+          # no checkout). A draft is invisible to contents: read and gh reports
+          # "release not found", which also covers "no release at all".
+          # Only a successful isDraft == false means a published Release exists.
+          proc = subprocess.run(
+              ["gh", "release", "view", tag, "--json", "isDraft", "--jq", ".isDraft"],
+              capture_output=True,
+              text=True,
+          )
+          published_exists = False
+          if proc.returncode == 0:
+              value = proc.stdout.strip()
+              if value == "false":
+                  published_exists = True
+              elif value == "true":
+                  # Visible draft (unexpected with contents: read, but handle).
+                  print(f"GitHub Release for {tag} is a draft (not published)")
+              else:
+                  sys.exit(f"ERROR: unexpected gh release view output: {value!r}")
+          else:
+              err = (proc.stderr or proc.stdout).strip()
+              if "not found" not in err.lower():
+                  sys.exit(f"ERROR: gh release view failed for {tag}: {err}")
+
+          pypi_count = len(pypi_files)
+          needs_build = pypi_count == 0
+          if (published_exists and pypi_count != 4) or pypi_count > 4:
+              state = "diverged"
+          elif pypi_count == 0:
+              state = "none"
+          elif pypi_count < 4:
+              state = "partial"
+          elif published_exists:
+              state = "published"
+          else:
+              state = "complete"
+
+          outputs = {
+              "version": version,
+              "tag": tag,
+              "commit": commit,
+              "state": state,
+              "needs_build": "true" if needs_build else "false",
+              "published_exists": "true" if published_exists else "false",
+          }
+          print(f"pypi_files={pypi_count}")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              for key, value in outputs.items():
+                  fh.write(f"{key}={value}\n")
+          print(" ".join(f"{key}={value}" for key, value in outputs.items()))
+          PY
+
+  # Build once from the tagged tree only when PyPI has zero files for the
+  # version. Each leg uploads a uniquely named artifact (ADR-006/ADR-007).
+  build:
+    name: Build release artifacts (${{ matrix.leg }})
+    needs: verify
+    if: needs.verify.outputs.needs_build == 'true'
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+      actions: write # upload uniquely named build artifacts
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - leg: musl
+            os: ubuntu-latest
+            artifact: release-musl
+          - leg: gnu
+            os: ubuntu-latest
+            artifact: release-gnu
+          - leg: windows
+            os: windows-latest
+            artifact: release-win
+
+    env:
+      VERSION: ${{ needs.verify.outputs.version }}
+
+    steps:
+      - name: Checkout the tag event commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.ref }}
           fetch-depth: 1
           persist-credentials: false
 
-      - name: Verify version matches release (no drift)
-        run: |
-          EXPECTED="${{ needs.release.outputs.version }}"
-          PY_VER=$(python3 -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")
-          CARGO_VER=$(python3 -c "import tomllib; print(tomllib.load(open('rust/Cargo.toml','rb'))['workspace']['package']['version'])")
-          echo "release=$EXPECTED pyproject=$PY_VER cargo=$CARGO_VER"
-          if [ "$PY_VER" != "$EXPECTED" ] || [ "$CARGO_VER" != "$EXPECTED" ]; then
-            echo "❌ version drift: pyproject=$PY_VER cargo=$CARGO_VER release=$EXPECTED"
-            exit 1
-          fi
-          echo "✅ version $EXPECTED"
-
+      # ---- musl leg: wheel + sdist on ubuntu-latest -------------------------
       - name: Install musl tools
+        if: matrix.leg == 'musl'
         run: sudo apt-get update && sudo apt-get install -y musl-tools
 
       - name: Install Rust toolchain (musl target)
-        uses: actions-rust-lang/setup-rust-toolchain@v2
+        if: matrix.leg == 'musl'
+        uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2
         with:
           toolchain: stable
           target: x86_64-unknown-linux-musl
 
+      - name: Install Rust toolchain (Windows MSVC)
+        if: matrix.leg == 'windows'
+        uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2
+        with:
+          toolchain: stable
+
+      - name: Install just
+        if: matrix.leg != 'gnu'
+        uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
+
       - name: Install uv
-        uses: astral-sh/setup-uv@v10.4.0
+        if: matrix.leg != 'gnu'
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           enable-cache: true
 
-      - name: Build wheel + sdist
-        # Same recipe as `just build`, plus the sdist for PyPI.
-        run: |
-          uv run maturin build --release \
-            --manifest-path rust/crates/pilotwave-bins/Cargo.toml \
-            --target x86_64-unknown-linux-musl \
-            --compatibility musllinux_1_2 \
-            --auditwheel check \
-            --out dist
-          uv run maturin sdist \
-            --manifest-path rust/crates/pilotwave-bins/Cargo.toml \
-            --out dist
-          ls -la dist/
+      - name: Sync Python dependencies (locked)
+        if: matrix.leg != 'gnu'
+        run: uv sync --locked --all-groups
 
-      - name: Upload dist artifacts
-        uses: actions/upload-artifact@v7
+      - name: Build musl wheel and sdist
+        if: matrix.leg == 'musl'
+        run: |
+          set -euo pipefail
+          just build-release-musl
+          uv run --locked maturin sdist \
+            --manifest-path rust/crates/pilotwave-bins/Cargo.toml \
+            --out dist
+          expected=$(printf '%s\n' \
+            "pilotwave-${VERSION}-py3-none-musllinux_1_2_x86_64.whl" \
+            "pilotwave-${VERSION}.tar.gz" | sort)
+          actual=$(find dist -maxdepth 1 -type f -printf '%f\n' | sort)
+          if [[ "$actual" != "$expected" ]]; then
+            echo "::error::Unexpected dist/ contents"
+            echo "expected:"
+            echo "$expected"
+            echo "actual:"
+            echo "$actual"
+            exit 1
+          fi
+          echo "$actual"
+
+      - name: Smoke-test the musl wheel
+        if: matrix.leg == 'musl'
+        run: |
+          set -euo pipefail
+          wheel="dist/pilotwave-${VERSION}-py3-none-musllinux_1_2_x86_64.whl"
+          uv venv --python 3.14 --clear .smoke
+          uv pip install --python .smoke/bin/python --no-deps "$wheel"
+          got=$(.smoke/bin/python -c 'import pilotwave; print(pilotwave.__version__)')
+          if [ "$got" != "$VERSION" ]; then
+            echo "::error::pilotwave.__version__=$got expected $VERSION"
+            exit 1
+          fi
+          for bin in pilotwave-email pilotwave-image pilotwave-html; do
+            out=$(".smoke/bin/$bin" --version)
+            if [ "$out" != "$bin $VERSION" ]; then
+              echo "::error::$out != '$bin $VERSION'"
+              exit 1
+            fi
+          done
+          echo "musl smoke OK: pilotwave.__version__=$got and all binaries report $VERSION"
+
+      # ---- gnu leg: wheel inside the official manylinux_2_34 container ------
+      # Mirrors ci.yml wheel-gnu. The matrix job itself runs on ubuntu-latest;
+      # the build and smoke test execute inside quay.io/pypa/manylinux_2_34_x86_64.
+      - name: Build and smoke-test the gnu wheel in manylinux_2_34
+        if: matrix.leg == 'gnu'
+        run: |
+          set -euo pipefail
+          docker run --rm \
+            -v "$PWD:/work" \
+            -w /work \
+            -e VERSION="$VERSION" \
+            quay.io/pypa/manylinux_2_34_x86_64 \
+            bash -euo pipefail -c '
+              export PATH="/opt/python/cp314-cp314/bin:$PATH"
+              if ! command -v curl >/dev/null 2>&1; then
+                dnf install -y curl
+              fi
+              curl --proto "=https" --tlsv1.2 -sSf https://sh.rustup.rs \
+                | sh -s -- -y --profile minimal --default-toolchain stable
+              . "$HOME/.cargo/env"
+              pip install "maturin>=1.9,<2.0"
+
+              echo "container glibc: $(ldd --version | head -n1)"
+              ldd --version | head -n1 | grep -q "2\.34" || {
+                echo "expected glibc 2.34"
+                exit 1
+              }
+
+              maturin build --release \
+                --manifest-path rust/crates/pilotwave-bins/Cargo.toml \
+                --target x86_64-unknown-linux-gnu \
+                --compatibility manylinux_2_34 \
+                --auditwheel check \
+                --out dist
+
+              wheel="pilotwave-${VERSION}-py3-none-manylinux_2_34_x86_64.whl"
+              test -f "dist/$wheel" || {
+                echo "missing dist/$wheel"
+                exit 1
+              }
+              expected=$(printf "%s\n" "$wheel" | sort)
+              actual=$(find dist -maxdepth 1 -type f -printf "%f\n" | sort)
+              if [ "$actual" != "$expected" ]; then
+                echo "unexpected dist/ contents: $actual"
+                exit 1
+              fi
+
+              rm -rf .smoke-gnu
+              pip install --prefix .smoke-gnu --no-deps "dist/$wheel"
+              site=$(find .smoke-gnu -type d -name site-packages | head -n1)
+              test -n "$site" || {
+                echo "cannot locate installed site-packages"
+                exit 1
+              }
+              got=$(PYTHONPATH="$site" python -c "import pilotwave; print(pilotwave.__version__)")
+              test "$got" = "$VERSION" || {
+                echo "pilotwave.__version__=$got expected $VERSION"
+                exit 1
+              }
+              for bin in pilotwave-email pilotwave-image pilotwave-html; do
+                out=$(".smoke-gnu/bin/$bin" --version)
+                test "$out" = "$bin $VERSION" || {
+                  echo "$out != $bin $VERSION"
+                  exit 1
+                }
+              done
+              echo "gnu smoke OK: pilotwave.__version__=$got and all binaries report $VERSION"
+            '
+
+      # ---- Windows leg: wheel on windows-latest ---------------------------
+      - name: Build and smoke-test the Windows wheel
+        if: matrix.leg == 'windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          just build-release-windows
+          $wheel = "pilotwave-$env:VERSION-py3-none-win_amd64.whl"
+          $files = @(Get-ChildItem dist -File | ForEach-Object { $_.Name } | Sort-Object)
+          if ($files.Count -ne 1 -or $files[0] -ne $wheel) {
+            Write-Error "Unexpected dist/ contents: $($files -join ', '); expected $wheel"
+            exit 1
+          }
+          uv venv --python 3.14 --clear .smoke
+          uv pip install --python .smoke/Scripts/python.exe --no-deps "dist/$wheel"
+          $got = & .smoke/Scripts/python.exe -c "import pilotwave; print(pilotwave.__version__)"
+          if ($got -ne $env:VERSION) {
+            Write-Error "pilotwave.__version__=$got expected $($env:VERSION)"
+            exit 1
+          }
+          foreach ($bin in @('pilotwave-email', 'pilotwave-image', 'pilotwave-html')) {
+            $out = & ".smoke/Scripts/$bin.exe" --version
+            if ($out -ne "$bin $($env:VERSION)") {
+              Write-Error "$out != $bin $($env:VERSION)"
+              exit 1
+            }
+          }
+          Write-Host "windows smoke OK: pilotwave.__version__=$got and all binaries report $($env:VERSION)"
+
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: dist-${{ needs.release.outputs.version }}
+          name: ${{ matrix.artifact }}
           path: dist/*
+          if-no-files-found: error
+          overwrite: true
           retention-days: 30
 
-  publish-gh:
-    name: Publish release on GitHub
-    needs: [release, build]
-    if: needs.release.outputs.new_release_published == 'true'
+  # Privileged job: no checkout and no execution of tag code. Only inline shell,
+  # inline Python stdlib, gh and pinned actions. It is the only job (besides
+  # finalize) that reads draft Releases, using the contents: write token.
+  draft:
+    name: Prepare canonical artifacts and draft GitHub Release
     runs-on: ubuntu-latest
+    needs: [verify, build]
+    if: >-
+      always() &&
+      needs.verify.result == 'success' &&
+      (needs.verify.outputs.needs_build != 'true' || needs.build.result == 'success')
     permissions:
-      contents: write # semantic-release publish creates/updates the Release
-      actions: read # download the dists artifact
+      contents: write # read/write draft Release assets and notes
+      actions: write # download build artifacts; upload release-canonical
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ needs.verify.outputs.tag }}
+      VERSION: ${{ needs.verify.outputs.version }}
+      STATE: ${{ needs.verify.outputs.state }}
+      NEEDS_BUILD: ${{ needs.verify.outputs.needs_build }}
 
     steps:
-      # Checkout main (NOT the tag): semantic-release publish must run on the
-      # release branch. Checking out v{version} leaves a detached HEAD, which
-      # cannot match any release group and fails with exit 1. main is already
-      # at the chore(release) commit pushed by the release job.
-      - uses: actions/checkout@v7
-        with:
-          ref: main
-          # semantic-release publish needs tags + history for notes/changelog
-          fetch-depth: 0
-          persist-credentials: false
+      - name: Fail on diverged publication state
+        if: needs.verify.outputs.state == 'diverged'
+        run: |
+          echo "::error::Diverged state for $TAG: a published GitHub Release exists but PyPI does not have exactly the four expected files, or PyPI has extra files"
+          exit 1
 
-      - name: Install uv
-        uses: astral-sh/setup-uv@v10.4.0
-        with:
-          enable-cache: true
+      # GitHub only shows draft Releases to tokens with push access. This job
+      # owns draft detection; pypi and finalize consume `release-canonical`.
+      - name: Detect draft GitHub Release
+        id: draft_state
+        run: |
+          set -euo pipefail
+          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Tag '$TAG' does not match ^v[0-9]+\\.[0-9]+\\.[0-9]+$"
+            exit 1
+          fi
+          err_file=$(mktemp)
+          if value=$(gh release view "$TAG" --json isDraft --jq '.isDraft' 2>"$err_file"); then
+            value=$(printf '%s' "$value" | tr -d '\r\n')
+            case "$value" in
+              true) draft_exists=true ;;
+              false) draft_exists=false ;;
+              *)
+                cat "$err_file" >&2
+                echo "::error::unexpected gh release view output: $value"
+                rm -f "$err_file"
+                exit 1
+                ;;
+            esac
+          else
+            cat "$err_file" >&2
+            if grep -qi 'not found' "$err_file"; then
+              draft_exists=false
+            else
+              echo "::error::gh release view failed for $TAG"
+              rm -f "$err_file"
+              exit 1
+            fi
+          fi
+          rm -f "$err_file"
+          if [ "$STATE" = "published" ] && [ "$draft_exists" = "true" ]; then
+            echo "::error::unexpected draft Release exists for published state $TAG"
+            exit 1
+          fi
+          echo "draft_exists=$draft_exists" >> "$GITHUB_OUTPUT"
+          echo "Draft Release exists for $TAG: $draft_exists"
 
-      - name: Install dependencies
-        run: uv sync --group dev --frozen
-
-      - name: Download dist artifacts
-        uses: actions/download-artifact@v7
+      # Explicit per-leg downloads avoid matching `release-canonical` on reruns.
+      - name: Download musl build artifact
+        if: needs.verify.outputs.needs_build == 'true'
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
-          name: dist-${{ needs.release.outputs.version }}
+          name: release-musl
           path: dist
 
-      - name: Publish GitHub Release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          ls -la dist/
-          uv run semantic-release publish --tag "v${{ needs.release.outputs.version }}"
+      - name: Download gnu build artifact
+        if: needs.verify.outputs.needs_build == 'true'
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: release-gnu
+          path: dist
 
-  publish-pypi:
-    name: Publish release on PyPI
-    needs: [release, build, publish-gh]
-    if: needs.release.outputs.new_release_published == 'true'
+      - name: Download Windows build artifact
+        if: needs.verify.outputs.needs_build == 'true'
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: release-win
+          path: dist
+
+      - name: Download draft Release assets
+        if: >-
+          needs.verify.outputs.needs_build != 'true' &&
+          steps.draft_state.outputs.draft_exists == 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p release-assets
+          count=$(gh release view "$TAG" --json assets --jq '.assets | length')
+          if [ "$count" -gt 0 ]; then
+            gh release download "$TAG" --dir release-assets --clobber
+          fi
+          ls -la release-assets
+
+      # Acquires the four canonical distributions for every non-diverged state.
+      # Fresh build artifacts are canonical when the build ran. Otherwise draft
+      # assets (if any) plus already-uploaded PyPI bytes are combined and
+      # verified against SHA256SUMS and PyPI JSON digests. No rebuild after any
+      # PyPI file exists; an unrecoverable missing file fails closed.
+      - name: Gather the four distributions and write SHA256SUMS
+        env:
+          DRAFT_EXISTS: ${{ steps.draft_state.outputs.draft_exists }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          import re
+          import shutil
+          import sys
+          import urllib.error
+          import urllib.request
+          from pathlib import Path
+
+          version = os.environ["VERSION"]
+          if not re.fullmatch(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)", version):
+              sys.exit(f"ERROR: invalid version {version!r}")
+          expected = [
+              f"pilotwave-{version}-py3-none-musllinux_1_2_x86_64.whl",
+              f"pilotwave-{version}-py3-none-manylinux_2_34_x86_64.whl",
+              f"pilotwave-{version}-py3-none-win_amd64.whl",
+              f"pilotwave-{version}.tar.gz",
+          ]
+          expected_set = set(expected)
+          dist = Path("dist")
+          meta = Path("release-meta")
+          meta.mkdir(parents=True, exist_ok=True)
+          release_assets = Path("release-assets")
+          needs_build = os.environ["NEEDS_BUILD"] == "true"
+          draft_exists = os.environ["DRAFT_EXISTS"] == "true"
+
+          def sha256(path: Path) -> str:
+              digest = hashlib.sha256()
+              with path.open("rb") as fh:
+                  for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+                      digest.update(chunk)
+              return digest.hexdigest()
+
+          def parse_manifest(path: Path) -> dict[str, str]:
+              result = {}
+              for line in path.read_text(encoding="utf-8").splitlines():
+                  line = line.strip()
+                  if not line:
+                      continue
+                  match = re.fullmatch(r"([0-9a-f]{64})\s+\*?(.+)", line)
+                  if not match:
+                      sys.exit(f"ERROR: malformed SHA256SUMS line: {line!r}")
+                  digest, name = match.groups()
+                  if name in result:
+                      sys.exit(f"ERROR: duplicate SHA256SUMS entry for {name}")
+                  result[name] = digest
+              if set(result) != expected_set:
+                  sys.exit(
+                      f"ERROR: SHA256SUMS names {sorted(result)} != expected {sorted(expected)}"
+                  )
+              return result
+
+          def fetch_pypi():
+              url = f"https://pypi.org/pypi/pilotwave/{version}/json"
+              try:
+                  request = urllib.request.Request(
+                      url,
+                      headers={
+                          "Accept": "application/json",
+                          "User-Agent": "pilotwave-release-workflow",
+                      },
+                  )
+                  with urllib.request.urlopen(request, timeout=30) as response:
+                      return json.load(response)
+              except urllib.error.HTTPError as exc:
+                  if exc.code == 404:
+                      return None
+                  sys.exit(f"ERROR: PyPI query failed with HTTP {exc.code}: {url}")
+              except Exception as exc:  # noqa: BLE001 - fail closed
+                  sys.exit(f"ERROR: PyPI query failed for {url}: {exc}")
+
+          manifest = None
+          if needs_build:
+              actual = (
+                  sorted(p.name for p in dist.iterdir() if p.is_file())
+                  if dist.exists()
+                  else []
+              )
+              if actual != sorted(expected):
+                  sys.exit(
+                      f"ERROR: expected exactly {sorted(expected)} in dist/, found {actual}"
+                  )
+              manifest = {name: sha256(dist / name) for name in expected}
+              print("using freshly built artifacts")
+          else:
+              dist.mkdir(parents=True, exist_ok=True)
+              assets = (
+                  {p.name: p for p in release_assets.iterdir() if p.is_file()}
+                  if draft_exists and release_assets.exists()
+                  else {}
+              )
+              allowed = expected_set | {"SHA256SUMS"}
+              unexpected = sorted(set(assets) - allowed)
+              if unexpected:
+                  sys.exit(f"ERROR: unexpected draft Release assets: {unexpected}")
+              if draft_exists:
+                  if "SHA256SUMS" not in assets:
+                      sys.exit("ERROR: draft Release exists but has no SHA256SUMS asset")
+                  manifest = parse_manifest(assets["SHA256SUMS"])
+              else:
+                  manifest = {}
+              for name in expected:
+                  if name in assets:
+                      shutil.copyfile(assets[name], dist / name)
+                      digest = sha256(dist / name)
+                      if draft_exists and manifest.get(name) != digest:
+                          sys.exit(
+                              f"ERROR: draft asset {name} sha256 {digest} != "
+                              f"SHA256SUMS {manifest[name]}"
+                          )
+                      print(f"using draft Release asset {name}")
+
+              pypi = fetch_pypi()
+              pypi_urls = (
+                  {entry["filename"]: entry for entry in pypi.get("urls", [])}
+                  if pypi is not None
+                  else {}
+              )
+              for name in pypi_urls:
+                  if name not in expected_set:
+                      sys.exit(f"ERROR: unexpected extra file on PyPI: {name}")
+              missing_sources = [
+                  name for name in expected if name not in assets and name not in pypi_urls
+              ]
+              if missing_sources:
+                  sys.exit(
+                      f"ERROR: missing {missing_sources}: the build was skipped, the draft "
+                      "Release does not have them, and PyPI does not have them; "
+                      "no surviving copy to upload"
+                  )
+              for name in expected:
+                  entry = pypi_urls.get(name)
+                  if not (dist / name).exists():
+                      with urllib.request.urlopen(entry["url"], timeout=120) as response:
+                          (dist / name).write_bytes(response.read())
+                      print(f"downloaded already-uploaded PyPI file {name}")
+                  digest = sha256(dist / name)
+                  if draft_exists and manifest.get(name) != digest:
+                      sys.exit(
+                          f"ERROR: {name} sha256 {digest} != SHA256SUMS {manifest[name]}"
+                      )
+                  if entry is not None:
+                      pypi_digest = entry.get("digests", {}).get("sha256")
+                      if not pypi_digest or pypi_digest != digest:
+                          sys.exit(
+                              f"ERROR: {name} sha256 {digest} != PyPI JSON digest "
+                              f"{pypi_digest}"
+                          )
+                  manifest[name] = digest
+
+          if set(manifest) != expected_set:
+              sys.exit(
+                  f"ERROR: manifest names {sorted(manifest)} != expected {sorted(expected)}"
+              )
+          lines = [f"{manifest[name]}  {name}" for name in sorted(expected)]
+          (meta / "SHA256SUMS").write_text(
+              "\n".join(lines) + "\n", encoding="utf-8", newline="\n"
+          )
+          print("SHA256SUMS:")
+          print((meta / "SHA256SUMS").read_text(encoding="utf-8"), end="")
+          PY
+
+      # Notes and draft mutation happen only for none/partial. complete and
+      # published states only prepare canonical bytes for pypi/finalize.
+      - name: Fetch CHANGELOG from the tag and extract release notes
+        if: needs.verify.outputs.state == 'none' || needs.verify.outputs.state == 'partial'
+        run: |
+          set -euo pipefail
+          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Tag '$TAG' does not match ^v[0-9]+\\.[0-9]+\\.[0-9]+$"
+            exit 1
+          fi
+          mkdir -p release-meta
+          # CHANGELOG is fetched as data; no repository code is executed.
+          gh api "repos/${GITHUB_REPOSITORY}/contents/CHANGELOG.md?ref=${TAG}" \
+            -H "Accept: application/vnd.github.raw" > release-meta/CHANGELOG.md
+          VERSION="$VERSION" \
+          CHANGELOG_FILE="release-meta/CHANGELOG.md" \
+          NOTES_FILE="release-meta/notes.md" \
+          python3 - <<'PY'
+          import os
+          import re
+
+          version = os.environ["VERSION"]
+          with open(os.environ["CHANGELOG_FILE"], encoding="utf-8") as fh:
+              lines = fh.read().splitlines()
+          heading_re = re.compile(r"^##\s+(.*?)\s*$")
+          start = None
+          for index, line in enumerate(lines):
+              match = heading_re.match(line)
+              if not match:
+                  continue
+              content = match.group(1).strip()
+              if content.startswith("["):
+                  end = content.find("]")
+                  token = content[1:end].strip() if end != -1 else ""
+              else:
+                  parts = content.split()
+                  token = parts[0] if parts else ""
+              if token in (version, f"v{version}"):
+                  start = index
+                  break
+          if start is None:
+              raise SystemExit(f"ERROR: CHANGELOG.md has no section for {version}")
+          body = []
+          for line in lines[start + 1:]:
+              if line.startswith("## "):
+                  break
+              body.append(line)
+          notes = "\n".join(body).strip()
+          if not notes:
+              notes = lines[start].lstrip("#").strip()
+          with open(os.environ["NOTES_FILE"], "w", encoding="utf-8", newline="\n") as fh:
+              fh.write(notes + "\n")
+          print(f"Extracted {len(notes)} characters of release notes for {version}")
+          PY
+          test -s release-meta/notes.md
+
+      - name: Create or update the draft GitHub Release
+        if: needs.verify.outputs.state == 'none' || needs.verify.outputs.state == 'partial'
+        env:
+          DRAFT_EXISTS: ${{ steps.draft_state.outputs.draft_exists }}
+        run: |
+          set -euo pipefail
+          if [ "$STATE" = "partial" ] && [ "$DRAFT_EXISTS" != "true" ]; then
+            echo "::error::partial PyPI state requires an existing draft Release to supply missing bytes"
+            exit 1
+          fi
+          expected_files=(
+            "dist/pilotwave-${VERSION}-py3-none-musllinux_1_2_x86_64.whl"
+            "dist/pilotwave-${VERSION}-py3-none-manylinux_2_34_x86_64.whl"
+            "dist/pilotwave-${VERSION}-py3-none-win_amd64.whl"
+            "dist/pilotwave-${VERSION}.tar.gz"
+          )
+          for f in "${expected_files[@]}" release-meta/SHA256SUMS; do
+            test -f "$f" || { echo "::error::missing $f"; exit 1; }
+          done
+
+          existing=()
+          if [ "$DRAFT_EXISTS" = "true" ]; then
+            mapfile -t existing < <(gh release view "$TAG" --json assets --jq '.assets[].name')
+            allowed_names=(
+              "pilotwave-${VERSION}-py3-none-musllinux_1_2_x86_64.whl"
+              "pilotwave-${VERSION}-py3-none-manylinux_2_34_x86_64.whl"
+              "pilotwave-${VERSION}-py3-none-win_amd64.whl"
+              "pilotwave-${VERSION}.tar.gz"
+              "SHA256SUMS"
+            )
+            for name in "${existing[@]}"; do
+              found=false
+              for allowed_name in "${allowed_names[@]}"; do
+                if [ "$name" = "$allowed_name" ]; then
+                  found=true
+                  break
+                fi
+              done
+              if [ "$found" != "true" ]; then
+                echo "::error::unexpected asset in draft Release: $name"
+                exit 1
+              fi
+            done
+          fi
+
+          contains() {
+            local needle="$1"
+            shift
+            local item
+            for item in "$@"; do
+              if [ "$item" = "$needle" ]; then
+                return 0
+              fi
+            done
+            return 1
+          }
+
+          if [ "$DRAFT_EXISTS" != "true" ]; then
+            echo "Creating draft Release $TAG"
+            gh release create "$TAG" \
+              --draft \
+              --verify-tag \
+              --title "$TAG" \
+              --notes-file release-meta/notes.md \
+              -- \
+              "${expected_files[@]}" release-meta/SHA256SUMS
+            exit 0
+          fi
+
+          echo "Updating existing draft Release $TAG"
+          gh release edit "$TAG" --title "$TAG" --notes-file release-meta/notes.md
+          if [ "$STATE" = "none" ]; then
+            # No PyPI file exists yet: replacing draft assets is allowed.
+            gh release upload "$TAG" --clobber -- \
+              "${expected_files[@]}" release-meta/SHA256SUMS
+          else
+            # Partial PyPI: draft assets are append-only; never delete/clobber.
+            for f in "${expected_files[@]}" release-meta/SHA256SUMS; do
+              name=$(basename "$f")
+              if contains "$name" "${existing[@]}"; then
+                echo "Keeping existing draft asset $name"
+              else
+                echo "Uploading missing draft asset $name"
+                gh release upload "$TAG" -- "$f"
+              fi
+            done
+          fi
+
+      # The canonical artifact is the only distribution source for pypi and
+      # finalize, so neither needs contents: write or draft access.
+      - name: Upload canonical release artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: release-canonical
+          path: |
+            dist/*
+            release-meta/SHA256SUMS
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 30
+
+  # Privileged job: no checkout and no execution of tag code. It has no draft
+  # access (no contents permission, no gh); it consumes `release-canonical`.
+  pypi:
+    name: Publish to PyPI
     runs-on: ubuntu-latest
-    # Specifying a GitHub environment is optional, but strongly encouraged
+    needs: [verify, build, draft]
+    if: >-
+      always() &&
+      needs.verify.result == 'success' &&
+      needs.draft.result == 'success' &&
+      (needs.verify.outputs.needs_build != 'true' || needs.build.result == 'success')
     environment: pypi
     permissions:
       id-token: write
-      actions: read # download the dists artifact
+      actions: read # download release-canonical
+    env:
+      TAG: ${{ needs.verify.outputs.tag }}
     steps:
-      - name: Download dist artifacts
-        uses: actions/download-artifact@v7
+      - name: Fail on diverged publication state
+        if: needs.verify.outputs.state == 'diverged'
+        run: |
+          echo "::error::Diverged state for $TAG: a published GitHub Release exists but PyPI does not have exactly the four expected files, or PyPI has extra files"
+          exit 1
+
+      - name: Download canonical release artifact
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
-          name: dist-${{ needs.release.outputs.version }}
-          path: dist
+          name: release-canonical
+          path: .
 
-      - name: List dists
-        run: ls -la dist/
+      # Verifies the canonical artifact internally, compares the exact four
+      # filenames and SHA256 against the PyPI JSON version endpoint, and stages
+      # ONLY missing distributions (never SHA256SUMS).
+      - name: Prepare PyPI upload
+        id: prepare
+        env:
+          VERSION: ${{ needs.verify.outputs.version }}
+          STATE: ${{ needs.verify.outputs.state }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          import re
+          import shutil
+          import sys
+          import time
+          import urllib.error
+          import urllib.request
+          from pathlib import Path
 
-      - name: Publish package distributions to PyPI
-        uses: pypa/gh-action-pypi-publish@release/v1
+          version = os.environ["VERSION"]
+          if not re.fullmatch(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)", version):
+              sys.exit(f"ERROR: invalid version {version!r}")
+          expected = [
+              f"pilotwave-{version}-py3-none-musllinux_1_2_x86_64.whl",
+              f"pilotwave-{version}-py3-none-manylinux_2_34_x86_64.whl",
+              f"pilotwave-{version}-py3-none-win_amd64.whl",
+              f"pilotwave-{version}.tar.gz",
+          ]
+          expected_set = set(expected)
+          dist = Path("dist")
+          meta = Path("release-meta")
+
+          def sha256(path: Path) -> str:
+              digest = hashlib.sha256()
+              with path.open("rb") as fh:
+                  for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+                      digest.update(chunk)
+              return digest.hexdigest()
+
+          def parse_manifest(path: Path) -> dict[str, str]:
+              result = {}
+              for line in path.read_text(encoding="utf-8").splitlines():
+                  line = line.strip()
+                  if not line:
+                      continue
+                  match = re.fullmatch(r"([0-9a-f]{64})\s+\*?(.+)", line)
+                  if not match:
+                      sys.exit(f"ERROR: malformed SHA256SUMS line: {line!r}")
+                  digest, name = match.groups()
+                  if name in result:
+                      sys.exit(f"ERROR: duplicate SHA256SUMS entry for {name}")
+                  result[name] = digest
+              if set(result) != expected_set:
+                  sys.exit(
+                      f"ERROR: SHA256SUMS names {sorted(result)} != expected {sorted(expected)}"
+                  )
+              return result
+
+          def fetch_pypi():
+              url = f"https://pypi.org/pypi/pilotwave/{version}/json"
+              last_error = None
+              for attempt in range(3):
+                  try:
+                      request = urllib.request.Request(
+                          url,
+                          headers={
+                              "Accept": "application/json",
+                              "User-Agent": "pilotwave-release-workflow",
+                          },
+                      )
+                      with urllib.request.urlopen(request, timeout=30) as response:
+                          return json.load(response)
+                  except urllib.error.HTTPError as exc:
+                      if exc.code == 404:
+                          return None
+                      last_error = f"HTTP {exc.code}"
+                  except Exception as exc:  # noqa: BLE001 - fail closed
+                      last_error = str(exc)
+                  if attempt < 2:
+                      time.sleep(2 * (attempt + 1))
+              sys.exit(f"ERROR: cannot determine PyPI state for {version}: {last_error}")
+
+          manifest_path = meta / "SHA256SUMS"
+          if not manifest_path.is_file():
+              sys.exit(f"ERROR: canonical artifact is missing {manifest_path}")
+          manifest = parse_manifest(manifest_path)
+          actual = (
+              sorted(p.name for p in dist.iterdir() if p.is_file())
+              if dist.exists()
+              else []
+          )
+          if actual != sorted(expected):
+              sys.exit(
+                  f"ERROR: expected exactly {sorted(expected)} in canonical dist/, found {actual}"
+              )
+          for name in expected:
+              digest = sha256(dist / name)
+              if digest != manifest[name]:
+                  sys.exit(
+                      f"ERROR: canonical {name} sha256 {digest} != SHA256SUMS {manifest[name]}"
+                  )
+          print("Canonical artifact verified against SHA256SUMS")
+
+          pypi = fetch_pypi()
+          pypi_urls = (
+              {entry["filename"]: entry for entry in pypi.get("urls", [])}
+              if pypi is not None
+              else {}
+          )
+          for name in pypi_urls:
+              if name not in expected_set:
+                  sys.exit(f"ERROR: unexpected extra file on PyPI for {version}: {name}")
+          for name, entry in pypi_urls.items():
+              pypi_digest = entry.get("digests", {}).get("sha256")
+              if pypi_digest != manifest[name]:
+                  sys.exit(
+                      f"ERROR: PyPI file {name} sha256 {pypi_digest} != "
+                      f"manifest {manifest[name]}; refusing to overwrite"
+                  )
+
+          missing = [name for name in expected if name not in pypi_urls]
+          stage = Path("pypi-stage")
+          if stage.exists():
+              shutil.rmtree(stage)
+          if missing:
+              stage.mkdir(parents=True)
+              for name in missing:
+                  shutil.copyfile(dist / name, stage / name)
+              staged = sorted(p.name for p in stage.iterdir())
+              if "SHA256SUMS" in staged:
+                  sys.exit("ERROR: SHA256SUMS must never be staged for PyPI")
+              print(f"Staging missing files for PyPI: {staged}")
+          else:
+              print("All four files are already on PyPI with matching SHA256; skipping upload")
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write(f"has_missing={'true' if missing else 'false'}\n")
+              fh.write(f"missing={' '.join(missing)}\n")
+          PY
+
+      - name: Publish missing distributions to PyPI
+        if: steps.prepare.outputs.has_missing == 'true'
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
+        with:
+          packages-dir: pypi-stage
+          skip-existing: 'true'
+          print-hash: 'true'
+
+  # Privileged job: no checkout and no execution of tag code. Reads
+  # `release-canonical`; its contents: write token is only used to inspect and
+  # publish/create the GitHub Release.
+  finalize:
+    name: Finalize GitHub Release
+    runs-on: ubuntu-latest
+    needs: [verify, build, draft, pypi]
+    if: >-
+      always() &&
+      needs.verify.result == 'success' &&
+      needs.draft.result == 'success' &&
+      needs.pypi.result == 'success' &&
+      (needs.verify.outputs.needs_build != 'true' || needs.build.result == 'success')
+    permissions:
+      contents: write # inspect drafts, edit/create the Release
+      actions: read # download release-canonical
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ needs.verify.outputs.tag }}
+      VERSION: ${{ needs.verify.outputs.version }}
+      STATE: ${{ needs.verify.outputs.state }}
+      PUBLISHED_EXISTS: ${{ needs.verify.outputs.published_exists }}
+
+    steps:
+      - name: Fail on diverged publication state
+        if: needs.verify.outputs.state == 'diverged'
+        run: |
+          echo "::error::Diverged state for $TAG: a published GitHub Release exists but PyPI does not have exactly the four expected files, or PyPI has extra files"
+          exit 1
+
+      - name: Download canonical release artifact
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: release-canonical
+          path: .
+
+      - name: Fetch CHANGELOG from the tag and extract release notes
+        run: |
+          set -euo pipefail
+          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Tag '$TAG' does not match ^v[0-9]+\\.[0-9]+\\.[0-9]+$"
+            exit 1
+          fi
+          mkdir -p release-meta
+          # CHANGELOG is fetched as data; no repository code is executed.
+          gh api "repos/${GITHUB_REPOSITORY}/contents/CHANGELOG.md?ref=${TAG}" \
+            -H "Accept: application/vnd.github.raw" > release-meta/CHANGELOG.md
+          VERSION="$VERSION" \
+          CHANGELOG_FILE="release-meta/CHANGELOG.md" \
+          NOTES_FILE="release-meta/notes.md" \
+          python3 - <<'PY'
+          import os
+          import re
+
+          version = os.environ["VERSION"]
+          with open(os.environ["CHANGELOG_FILE"], encoding="utf-8") as fh:
+              lines = fh.read().splitlines()
+          heading_re = re.compile(r"^##\s+(.*?)\s*$")
+          start = None
+          for index, line in enumerate(lines):
+              match = heading_re.match(line)
+              if not match:
+                  continue
+              content = match.group(1).strip()
+              if content.startswith("["):
+                  end = content.find("]")
+                  token = content[1:end].strip() if end != -1 else ""
+              else:
+                  parts = content.split()
+                  token = parts[0] if parts else ""
+              if token in (version, f"v{version}"):
+                  start = index
+                  break
+          if start is None:
+              raise SystemExit(f"ERROR: CHANGELOG.md has no section for {version}")
+          body = []
+          for line in lines[start + 1:]:
+              if line.startswith("## "):
+                  break
+              body.append(line)
+          notes = "\n".join(body).strip()
+          if not notes:
+              notes = lines[start].lstrip("#").strip()
+          with open(os.environ["NOTES_FILE"], "w", encoding="utf-8", newline="\n") as fh:
+              fh.write(notes + "\n")
+          print(f"Extracted {len(notes)} characters of release notes for {version}")
+          PY
+          test -s release-meta/notes.md
+
+      # Verifies PyPI has exactly the four expected filenames with SHA256 values
+      # equal to the canonical manifest. Bounded retries absorb CDN staleness
+      # after upload; extras/mismatches fail immediately.
+      - name: Verify PyPI exact files and SHA256 against the canonical manifest
+        env:
+          PUBLISHED_EXISTS: ${{ needs.verify.outputs.published_exists }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          import re
+          import sys
+          import time
+          import urllib.error
+          import urllib.request
+          from pathlib import Path
+
+          version = os.environ["VERSION"]
+          if not re.fullmatch(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)", version):
+              sys.exit(f"ERROR: invalid version {version!r}")
+          expected = [
+              f"pilotwave-{version}-py3-none-musllinux_1_2_x86_64.whl",
+              f"pilotwave-{version}-py3-none-manylinux_2_34_x86_64.whl",
+              f"pilotwave-{version}-py3-none-win_amd64.whl",
+              f"pilotwave-{version}.tar.gz",
+          ]
+          expected_set = set(expected)
+          dist = Path("dist")
+          meta = Path("release-meta")
+          published_exists = os.environ["PUBLISHED_EXISTS"] == "true"
+
+          def sha256(path: Path) -> str:
+              digest = hashlib.sha256()
+              with path.open("rb") as fh:
+                  for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+                      digest.update(chunk)
+              return digest.hexdigest()
+
+          manifest_path = meta / "SHA256SUMS"
+          if not manifest_path.is_file():
+              sys.exit(f"ERROR: canonical artifact is missing {manifest_path}")
+          manifest = {}
+          for line in manifest_path.read_text(encoding="utf-8").splitlines():
+              line = line.strip()
+              if not line:
+                  continue
+              match = re.fullmatch(r"([0-9a-f]{64})\s+\*?(.+)", line)
+              if not match:
+                  sys.exit(f"ERROR: malformed SHA256SUMS line: {line!r}")
+              digest, name = match.groups()
+              if name in manifest:
+                  sys.exit(f"ERROR: duplicate SHA256SUMS entry for {name}")
+              manifest[name] = digest
+          if set(manifest) != expected_set:
+              sys.exit(
+                  f"ERROR: SHA256SUMS names {sorted(manifest)} != expected {sorted(expected)}"
+              )
+          actual = (
+              sorted(p.name for p in dist.iterdir() if p.is_file())
+              if dist.exists()
+              else []
+          )
+          if actual != sorted(expected):
+              sys.exit(
+                  f"ERROR: expected exactly {sorted(expected)} in canonical dist/, found {actual}"
+              )
+          for name in expected:
+              digest = sha256(dist / name)
+              if digest != manifest[name]:
+                  sys.exit(
+                      f"ERROR: canonical {name} sha256 {digest} != SHA256SUMS {manifest[name]}"
+                  )
+          print("Canonical artifact verified against SHA256SUMS")
+
+          url = f"https://pypi.org/pypi/pilotwave/{version}/json"
+          payload = None
+          last_error = None
+          # Bounded retries for CDN/cache staleness after the upload.
+          for attempt in range(12):
+              try:
+                  request = urllib.request.Request(
+                      url,
+                      headers={
+                          "Accept": "application/json",
+                          "User-Agent": "pilotwave-release-workflow",
+                      },
+                  )
+                  with urllib.request.urlopen(request, timeout=30) as response:
+                      data = json.load(response)
+                  urls = data.get("urls")
+                  if not isinstance(urls, list):
+                      raise ValueError("PyPI JSON has no urls list")
+                  names = {entry.get("filename") for entry in urls}
+                  extra = names - expected_set
+                  if extra:
+                      sys.exit(
+                          f"ERROR: unexpected extra files on PyPI for {version}: {sorted(extra)}"
+                      )
+                  missing = expected_set - names
+                  if missing:
+                      last_error = f"PyPI still missing {sorted(missing)}"
+                  else:
+                      payload = data
+                      break
+              except urllib.error.HTTPError as exc:
+                  if exc.code == 404:
+                      last_error = f"PyPI version {version} not found (HTTP 404)"
+                  else:
+                      last_error = f"HTTP {exc.code}"
+              except SystemExit:
+                  raise
+              except Exception as exc:  # noqa: BLE001 - fail closed after retries
+                  last_error = str(exc)
+              if attempt < 11:
+                  time.sleep(5)
+          if payload is None:
+              message = (
+                  f"PyPI does not have exactly the four expected files for {version} "
+                  f"after retries: {last_error}"
+              )
+              if published_exists:
+                  message += (
+                      "; a published GitHub Release exists, so this is a diverged "
+                      "release (fail closed, never claim success)"
+                  )
+              sys.exit(f"ERROR: {message}")
+
+          urls = payload.get("urls", [])
+          digests = {
+              entry["filename"]: entry.get("digests", {}).get("sha256")
+              for entry in urls
+          }
+          for name in expected:
+              if digests.get(name) != manifest[name]:
+                  sys.exit(
+                      f"ERROR: PyPI sha256 {digests.get(name)} != manifest "
+                      f"{manifest[name]} for {name}"
+                  )
+          print("PyPI exact file set and SHA256 match the canonical manifest")
+          PY
+
+      - name: Publish or verify the GitHub Release
+        env:
+          PUBLISHED_EXISTS: ${{ needs.verify.outputs.published_exists }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Tag '$TAG' does not match ^v[0-9]+\\.[0-9]+\\.[0-9]+$"
+            exit 1
+          fi
+          err_file=$(mktemp)
+          if value=$(gh release view "$TAG" --json isDraft --jq '.isDraft' 2>"$err_file"); then
+            value=$(printf '%s' "$value" | tr -d '\r\n')
+            case "$value" in
+              true) release_kind=draft ;;
+              false) release_kind=published ;;
+              *)
+                cat "$err_file" >&2
+                echo "::error::unexpected gh release view output: $value"
+                rm -f "$err_file"
+                exit 1
+                ;;
+            esac
+          else
+            if grep -qi 'not found' "$err_file"; then
+              release_kind=absent
+            else
+              cat "$err_file" >&2
+              echo "::error::gh release view failed for $TAG"
+              rm -f "$err_file"
+              exit 1
+            fi
+          fi
+          rm -f "$err_file"
+          echo "Release kind for $TAG: $release_kind (verify published_exists=$PUBLISHED_EXISTS)"
+
+          if [ "$PUBLISHED_EXISTS" = "true" ]; then
+            if [ "$release_kind" != "published" ]; then
+              echo "::error::expected published Release $TAG, found $release_kind"
+              exit 1
+            fi
+            echo "Release $TAG is already published and PyPI is complete; no-op success."
+            exit 0
+          fi
+
+          if [ "$release_kind" = "published" ]; then
+            echo "Release $TAG is already published and PyPI is complete; no-op success."
+            exit 0
+          fi
+
+          if [ "$release_kind" = "draft" ]; then
+            echo "Publishing draft Release $TAG (without --latest)"
+            gh release edit "$TAG" --draft=false --notes-file release-meta/notes.md
+          else
+            echo "Creating published Release $TAG from canonical bytes (recovery)"
+            expected_files=(
+              "dist/pilotwave-${VERSION}-py3-none-musllinux_1_2_x86_64.whl"
+              "dist/pilotwave-${VERSION}-py3-none-manylinux_2_34_x86_64.whl"
+              "dist/pilotwave-${VERSION}-py3-none-win_amd64.whl"
+              "dist/pilotwave-${VERSION}.tar.gz"
+            )
+            for f in "${expected_files[@]}" release-meta/SHA256SUMS; do
+              test -f "$f" || { echo "::error::missing $f"; exit 1; }
+            done
+            gh release create "$TAG" \
+              --verify-tag \
+              --title "$TAG" \
+              --notes-file release-meta/notes.md \
+              -- \
+              "${expected_files[@]}" release-meta/SHA256SUMS
+          fi
+          draft=$(gh release view "$TAG" --json isDraft --jq '.isDraft')
+          if [ "$draft" != "false" ]; then
+            echo "::error::Release $TAG is still a draft after finalize"
+            exit 1
+          fi
+          echo "Published GitHub Release $TAG"

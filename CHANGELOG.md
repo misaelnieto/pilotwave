@@ -7,8 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Features
+
+- `is-alive` liveness subcommand for cron keep-alive (ADR-004): one
+  machine-readable stdout line (`fresh|stale|down|error`), exits 0/1/2,
+  `--max-age-secs` (default 90), read-only via the reader DSN; docs in
+  `docs/05-DEVELOPERS/getting-started.md` and `README.md`.
+- New black-box user guide in `docs/07-USER-GUIDE/` (quickstart,
+  configuration reference, deployment) for wheel users; no Rust or
+  `just` required.
+
 ### Changed
 
+- Release process is tag-push driven (ADR-007): `just set-version X.Y.Z`
+  updates `rust/Cargo.toml` (the version SSOT) and refreshes the lockfiles,
+  `just release-check [TAG]` validates the version, tag, changelog and PyPI
+  monotonicity, and CI runs it before linting. Pushing an annotated `vX.Y.Z`
+  tag builds the three ADR-006 wheels plus the sdist once, drafts the GitHub
+  Release with `SHA256SUMS`, uploads the same files to PyPI through trusted
+  publishing, and publishes the Release only after PyPI is verified.
+  `python-semantic-release` was removed and `pyproject.toml` now declares
+  `dynamic = ["version"]`.
 - CI now runs the `check` job on a matrix of `ubuntu-latest` and
   `windows-latest`. Linux keeps the musl tools/target and creates `.env`
   with `cp`; Windows uses the host MSVC toolchain, creates `.env` with
@@ -16,6 +35,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   executables (`just build-install`, `just build-release-windows`).
 - CI disables Cargo incremental compilation (`CARGO_INCREMENTAL=0`) and
   overwrites `.env` idempotently on Windows.
+- Worker CLI messages are now all in English (`status` table headers
+  and labels, daemon/stop/inspect/log messages). Parse English output
+  from this version on.
 
 ### Fixed
 
@@ -23,6 +45,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (two symlink tests skip without Developer Mode), `just build-install`
   works, and the target docs reflect that there is no global Cargo target
   override (#8).
+
+### Documentation
+
+- Documented the manual tag-push release process in
+  `docs/02-DECISIONS/007-manual-release-process.md` and updated
+  `docs/05-DEVELOPERS/ci-and-build.md` with the new flow.
+- Slim root `README.md` to pitch + why + how-it-looks + pointers;
+  full benchmark table moved to `benchmark/README.md`.
+- Reorganized docs map (`docs/README.md` now indexes `06-AUDITS` and
+  `07-USER-GUIDE`); trimmed `05-DEVELOPERS` operator topics to links
+  into the user guide.
 
 ## v1.0.0 (2026-12-07)
 
@@ -95,32 +128,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - User guide + English CLI (is-alive docs reorg)
   ([`067e2e3`](https://github.com/misaelnieto/pilotwave/commit/067e2e36376604747bdf1bd77a8d29200abd0537))
 
-
-## Unreleased
-
-### Features
-
-- `is-alive` liveness subcommand for cron keep-alive (ADR-004): one
-  machine-readable stdout line (`fresh|stale|down|error`), exits 0/1/2,
-  `--max-age-secs` (default 90), read-only via the reader DSN; docs in
-  `docs/05-DEVELOPERS/getting-started.md` and `README.md`.
-- New black-box user guide in `docs/07-USER-GUIDE/` (quickstart,
-  configuration reference, deployment) for wheel users; no Rust or
-  `just` required.
-
-### Changed
-
-- Worker CLI messages are now all in English (`status` table headers
-  and labels, daemon/stop/inspect/log messages). Parse English output
-  from this version on.
-
-### Documentation
-
-- Slim root `README.md` to pitch + why + how-it-looks + pointers;
-  full benchmark table moved to `benchmark/README.md`.
-- Reorganized docs map (`docs/README.md` now indexes `06-AUDITS` and
-  `07-USER-GUIDE`); trimmed `05-DEVELOPERS` operator topics to links
-  into the user guide.
 
 ## v0.3.0 (2026-11-26)
 

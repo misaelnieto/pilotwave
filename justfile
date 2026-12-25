@@ -118,6 +118,21 @@ audit_uv:
 audit: audit_cargo audit_uv
 
 
+# ── Release ──────────────────────────────────────────────────────────────
+
+# Set the version SSOT (rust/Cargo.toml) and refresh Cargo.lock + uv.lock.
+# Does not edit pyproject.toml and does not commit, tag or push.
+[group("Release")]
+set-version version:
+    uv run --locked --no-sync python scripts/release_version.py set {{version}}
+
+# Check version consistency and optional tag/changelog/PyPI guards
+# (ADR-007). Examples: `just release-check`, `just release-check v1.2.3`,
+# `just release-check v1.2.3 --require-main --check-pypi`.
+[group("Release")]
+release-check *args:
+    uv run --locked --no-sync python scripts/release_version.py check {{args}}
+
 # ── Benchmark ────────────────────────────────────────────────────────────
 
 # Memory benchmark: release Rust worker vs minimal Python baseline (idle +

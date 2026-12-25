@@ -56,9 +56,10 @@ on a newer host. Musl covers Alpine, and the static musl binary is the
 out-of-band fallback for older glibc hosts (pip does not select it there).
 The Windows wheel uses the native MSVC toolchain.
 
-The multi-target release workflow is still being designed (issues #6 and
-#24), so the current release flow below may change. Windows development
-notes are in [windows.md](windows.md).
+The multi-target release process is defined in
+[ADR-007](../02-DECISIONS/007-manual-release-process.md) and implemented by
+the tag-push `build-release.yaml` workflow. Windows development notes are in
+[windows.md](windows.md).
 
 ## Paths
 
@@ -78,10 +79,14 @@ local development:
 
 ```bash
 just pre-install-check
+just release-check
 just lint
 just sync
 just test
 ```
+
+`just release-check` runs before lint/sync with non-healing uv flags
+(`--locked --no-sync`), and CI fails if it leaves the working tree dirty.
 
 OS-specific setup is conditional:
 
@@ -107,17 +112,34 @@ No service containers are needed: the tests are DB-free (SQLite for Python,
 integration tests yet; when they exist, their Windows runner setup will need
 its own decision.
 
-Release builds are manual via `.github/workflows/build-release.yaml`: semantic
-release, then a wheel plus an sdist, published to GitHub Releases and PyPI.
+## Release
 
-`bump_level` supports `auto`, `major`, `minor`, `patch` and `current`:
-- `auto`/`major`/`minor`/`patch` let semantic-release compute (or force) the
-  next version from conventional commits and the last git tag.
-- `current` publishes the version already written in `pyproject.toml` and
-  `rust/Cargo.toml` without bumping: it creates/pushes the `vX.Y.Z` tag if it
-  is missing (unless a GitHub Release already exists for it) and then builds
-  and publishes that version. Use this when the release version has already been
-  committed manually.
+Releases follow
+[ADR-007](../02-DECISIONS/007-manual-release-process.md): a human bump
+PR, a human annotated tag, and a workflow triggered by the tag push.
+
+1. `just set-version X.Y.Z`, update `CHANGELOG.md`, open and merge the
+   bump PR.
+2. `git tag -a vX.Y.Z -m "Release X.Y.Z"` on the merge commit, then
+   `git push origin vX.Y.Z`.
+
+Pushing the tag is the approval; there is no `workflow_dispatch`,
+`bump_level`, `dry_run` or environment review click. The workflow builds
+the three ADR-006 wheels plus the sdist once, drafts the GitHub Release
+with the four files plus `SHA256SUMS`, uploads the same files to PyPI
+through the `pypi` environment's trusted publishing, and only then
+publishes the GitHub Release. If PyPI already has any file for the
+version, the workflow never rebuilds; a rerun only completes missing
+uploads or verifies a finished release.
+
+`rust/Cargo.toml` `[workspace.package].version` is the version SSOT;
+`pyproject.toml` declares `dynamic = ["version"]` and maturin derives
+the wheel version from Cargo. `just set-version X.Y.Z` updates the
+Cargo workspace version and refreshes the lockfiles.
+`just release-check [TAG]` verifies version, lockfiles, annotated tag,
+`CHANGELOG.md` and monotonicity; CI runs it on every push and pull
+request before linting or syncing, and fails if the check leaves the tree
+dirty. `python-semantic-release` has been removed.
 
 ## Adding functionality
 
