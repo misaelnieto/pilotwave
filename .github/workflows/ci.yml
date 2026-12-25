@@ -104,7 +104,8 @@ jobs:
       - name: Smoke-test the musl wheel binaries (Linux)
         if: runner.os == 'Linux'
         run: |
-          uv pip install --force-reinstall --no-deps dist/*.whl
+          uv pip install --force-reinstall --no-deps \
+            --python-platform x86_64-unknown-linux-musl dist/*.whl
           .venv/bin/pilotwave-email --help
           .venv/bin/pilotwave-image --help
           .venv/bin/pilotwave-html --help

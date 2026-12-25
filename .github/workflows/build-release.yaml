@@ -282,7 +282,8 @@ jobs:
           set -euo pipefail
           wheel="dist/pilotwave-${VERSION}-py3-none-musllinux_1_2_x86_64.whl"
           uv venv --python 3.14 --clear .smoke
-          uv pip install --python .smoke/bin/python --no-deps "$wheel"
+          uv pip install --python .smoke/bin/python --no-deps \
+            --python-platform x86_64-unknown-linux-musl "$wheel"
           got=$(.smoke/bin/python -c 'import pilotwave; print(pilotwave.__version__)')
           if [ "$got" != "$VERSION" ]; then
             echo "::error::pilotwave.__version__=$got expected $VERSION"
