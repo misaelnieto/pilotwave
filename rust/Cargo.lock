@@ -1574,7 +1574,7 @@ checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
 
 [[package]]
 name = "pilotwave"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "clap",
  "dotenvy",
@@ -1590,7 +1590,7 @@ dependencies = [
 
 [[package]]
 name = "pilotwave-bins"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "clap",
  "image",
@@ -1606,7 +1606,7 @@ dependencies = [
 
 [[package]]
 name = "pilotwave-email"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "clap",
  "lettre",
@@ -1618,7 +1618,7 @@ dependencies = [
 
 [[package]]
 name = "pilotwave-html"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "pilotwave",
  "rich_rust",
@@ -1628,7 +1628,7 @@ dependencies = [
 
 [[package]]
 name = "pilotwave-image"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "clap",
  "image",

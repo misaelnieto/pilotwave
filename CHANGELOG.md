@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [1.0.1] - 2026-12-25
+## [1.0.2] - 2026-12-25
 
 ### Features
 
@@ -43,6 +43,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Release workflow: the musl wheel smoke test declares
+  `--python-platform x86_64-unknown-linux-musl`, so the musllinux wheel
+  installs on the glibc runner. `v1.0.1` was tagged but never published;
+  `v1.0.2` is the first release shipped through the tag-push process.
 - Windows developer documentation: the Python suite passes on Windows
   (two symlink tests skip without Developer Mode), `just build-install`
   works, and the target docs reflect that there is no global Cargo target
